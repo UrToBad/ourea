@@ -1,0 +1,18 @@
+# The live map of a world, at http://localhost:8080. The paths come from the environment or an `.env` file:
+#   WORLD=/srv/minecraft/world                     the folder holding level.dat, only read
+#   GAME_JAR=/srv/minecraft/client-26.3.jar        the game itself, not the server: its textures
+services:
+  ourea:
+    build: .
+    image: ourea
+    restart: unless-stopped
+    command: /world --jar /game.jar --tiles /map --view top,iso --watch --serve 0.0.0.0:8080
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - ${WORLD:?the folder of the world}:/world:ro
+      - ${GAME_JAR:?the jar of the game}:/game.jar:ro
+      - map:/map
+
+volumes:
+  map:

@@ -1,0 +1,44 @@
+[package]
+name = "ourea"
+version = "0.2.0"
+edition = "2024"
+description = "Fast map renderer and 3D viewer for Minecraft Java Edition worlds and schematics"
+license = "MIT"
+repository = "https://github.com/UrToBad/ourea"
+readme = "README.md"
+keywords = ["minecraft", "map", "renderer", "schematic", "nbt"]
+categories = ["command-line-utilities", "games", "rendering"]
+default-run = "ourea"
+
+[features]
+default = ["viewer"]
+# The 3D viewer (wgpu + winit). Build with `--no-default-features` for the image renderer alone.
+viewer = ["dep:wgpu", "dep:winit", "dep:pollster", "dep:bytemuck", "dep:glam"]
+
+[[bin]]
+name = "ourea-3d"
+path = "src/bin/ourea-3d.rs"
+required-features = ["viewer"]
+
+[dependencies]
+anyhow = "1"
+# Without the "color" feature, which only colours the terminal output.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
+# zlib-rs is the fastest of its backends written in Rust.
+flate2 = { version = "1", features = ["zlib-rs"] }
+png = "0.17"
+rayon = "1"
+
+bytemuck = { version = "1", features = ["derive"], optional = true }
+glam = { version = "0.30", optional = true }
+pollster = { version = "0.4", optional = true }
+wgpu = { version = "25", optional = true }
+winit = { version = "0.30", optional = true }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Optimise dependencies in debug builds: wgpu is very slow without.
+[profile.dev.package."*"]
+opt-level = 2

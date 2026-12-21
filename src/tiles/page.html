@@ -1,0 +1,1002 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ourea</title>
+<style>
+  :root { --accent: #ffd166; --on-accent: #1b1e24; --glass: rgba(18, 23, 31, 0.72); --line: rgba(255, 255, 255, 0.1); }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #14171b; color: #f2f4f7;
+    font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  canvas.dragging { cursor: grabbing; }
+  canvas.over-marker { cursor: pointer; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  [hidden] { display: none !important; }
+  /* Open sea darkens towards the edges of the screen. */
+  #depth { position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse 75% 75% at 50% 48%, transparent 45%, rgba(4, 18, 44, 0.42)); }
+  .panel { position: fixed; background: var(--glass); border: 1px solid var(--line); border-radius: 14px; box-sizing: border-box;
+    -webkit-backdrop-filter: blur(14px) saturate(1.3); backdrop-filter: blur(14px) saturate(1.3);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28); }
+  #side { left: 16px; top: 16px; width: 264px; max-width: calc(100% - 92px); max-height: calc(100% - 84px); padding: 12px;
+    display: flex; flex-direction: column; gap: 10px; }
+  /* Embedded, the top of the screen is left to the site around. */
+  .embedded #side { left: auto; top: auto; right: 70px; bottom: 16px; }
+  #title { padding: 0 2px; font-size: 16px; font-weight: 650; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  #layers { display: flex; flex-direction: column; gap: 6px; }
+  #layers:empty { display: none; }
+  .choices { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; border-radius: 10px; background: rgba(0, 0, 0, 0.24); }
+  .choices button { flex: 1 1 auto; padding: 5px 10px; border: 0; border-radius: 7px; cursor: pointer; background: transparent;
+    transition: background-color 0.15s; }
+  .choices button:hover { background: rgba(255, 255, 255, 0.1); }
+  .choices button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  #seek { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+  #field { position: relative; }
+  #field svg { position: absolute; left: 11px; top: 50%; translate: 0 -50%; opacity: 0.6; pointer-events: none; }
+  #search { width: 100%; box-sizing: border-box; padding: 9px 12px 9px 36px; border: 1px solid transparent; border-radius: 10px;
+    background: rgba(255, 255, 255, 0.09); transition: background-color 0.15s, border-color 0.15s; }
+  #search:hover { background: rgba(255, 255, 255, 0.13); }
+  #search:focus { outline: 0; border-color: var(--accent); }
+  #search::placeholder { color: inherit; opacity: 0.6; }
+  #search::-webkit-search-cancel-button { filter: invert(1) grayscale(1); opacity: 0.6; }
+  #results { overflow-y: auto; margin: 0 -4px; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.25) transparent; }
+  #results:empty { display: none; }
+  #results button { display: flex; width: 100%; gap: 10px; align-items: center; padding: 7px 8px; border: 0; border-radius: 8px;
+    background: transparent; text-align: left; cursor: pointer; }
+  #results button:hover { background: rgba(255, 255, 255, 0.1); }
+  #results button span:nth-child(2) { flex: 1; overflow-wrap: anywhere; }
+  #results button small { opacity: 0.65; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #results p { margin: 6px 8px; opacity: 0.65; }
+  .dot { flex: none; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; box-sizing: border-box; }
+  #hud { left: 16px; bottom: 16px; padding: 6px 12px; border-radius: 10px; font-size: 13px; font-variant-numeric: tabular-nums;
+    pointer-events: none; }
+  #buttons { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 10px; }
+  #buttons .panel { position: static; display: flex; flex-direction: column; overflow: hidden; border-radius: 12px; }
+  #buttons button { display: grid; place-items: center; width: 42px; height: 42px; padding: 0; border: 0; background: transparent;
+    cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+  #buttons button + button { border-top: 1px solid var(--line); }
+  #buttons button:hover { background: rgba(255, 255, 255, 0.12); }
+  #buttons button:focus-visible { outline-offset: -3px; border-radius: 12px; }
+  #buttons button:active svg { scale: 0.88; }
+  #buttons button:disabled { opacity: 0.35; cursor: default; background: transparent; }
+  #buttons button[aria-pressed="true"], #buttons button[aria-expanded="true"] { color: var(--accent); }
+  #buttons button[aria-pressed="false"] svg { opacity: 0.5; }
+  svg { display: block; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round;
+    stroke-linejoin: round; transition: scale 0.1s; }
+  #field svg { width: 16px; height: 16px; }
+  @media (max-width: 560px) {
+    #side { left: 10px; top: 10px; max-width: calc(100% - 20px); max-height: 50%; }
+    #buttons { right: 10px; bottom: 10px; }
+    #hud { left: 10px; bottom: 10px; }
+    .embedded #side { left: auto; top: auto; right: 62px; bottom: 10px; max-width: calc(100% - 72px); }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<canvas id="map"></canvas>
+<div id="depth" hidden></div>
+<div id="side" class="panel">
+  <div id="title"></div>
+  <div id="layers"></div>
+  <div id="seek">
+    <div id="field">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="search" type="search" autocomplete="off">
+    </div>
+    <div id="results"></div>
+  </div>
+</div>
+<div id="buttons">
+  <div class="panel">
+    <button id="open-search" aria-expanded="false" hidden><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button>
+    <button id="show-markers" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-11.5A7 7 0 0 0 5 9.5C5 14.8 12 21 12 21Z"/><circle cx="12" cy="9.5" r="2.5"/></svg></button>
+    <button id="fit"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="6"/><path d="M12 2.5V6M12 18v3.5M2.5 12H6M18 12h3.5"/></svg></button>
+  </div>
+  <div class="panel">
+    <button id="zoom-in"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    <button id="zoom-out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+  </div>
+</div>
+<div id="hud" class="panel" hidden></div>
+<script>
+let MAP = /*MAP*/{};
+
+const element = (id) => document.getElementById(id);
+const make = (tag, properties) => Object.assign(document.createElement(tag), properties);
+const canvas = element("map");
+const context = canvas.getContext("2d");
+const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+const remainder = (value, divisor) => ((value % divisor) + divisor) % divisor;
+
+// --- What the address asks for, for a site that shows the map in a page of its own:
+// `?embed` leaves the map alone on the screen, `accent=ffd166` and `lang=fr` suit the page around.
+
+const asked = new URLSearchParams(location.search);
+const isEmbedded = asked.has("embed");
+document.body.classList.toggle("embedded", isEmbedded);
+const accent = /^#?([0-9a-f]{6})$/i.exec(asked.get("accent") ?? "")?.[1];
+if (accent) {
+  document.documentElement.style.setProperty("--accent", "#" + accent);
+  const [r, g, b] = [0, 2, 4].map((at) => parseInt(accent.slice(at, at + 2), 16));
+  document.documentElement.style.setProperty("--on-accent", 0.3 * r + 0.59 * g + 0.11 * b > 130 ? "#1b1e24" : "#fff");
+}
+const ACCENT = getComputedStyle(document.documentElement).getPropertyValue("--accent");
+
+const FRENCH = {
+  "Search a place": "Chercher un lieu",
+  "Search a block or a place": "Chercher un bloc ou un lieu",
+  "Search": "Chercher",
+  "Nothing found": "Aucun résultat",
+  "Loading…": "Chargement…",
+  "back": "retour",
+  "and # more on the map": "et # autres sur la carte",
+  "online": "en ligne",
+  "Zoom in": "Zoomer",
+  "Zoom out": "Dézoomer",
+  "Whole map": "Toute la carte",
+  "Show or hide the markers": "Afficher ou masquer les repères",
+  "Overworld": "Surface",
+  "Nether": "Nether",
+  "End": "End",
+  "Cut at #": "Coupe à #",
+  "Below #": "Sous #",
+  "Surface": "Surface",
+  "From above": "Vue du dessus",
+  "Isometric": "Isométrique",
+  "From south-east": "Du sud-est",
+  "From south-west": "Du sud-ouest",
+  "From north-west": "Du nord-ouest",
+  "From north-east": "Du nord-est",
+  "Morning": "Matin",
+  "Noon": "Midi",
+  "Sunset": "Coucher de soleil",
+  "Night": "Nuit",
+};
+const language = (asked.get("lang") || navigator.language || "en").slice(0, 2).toLowerCase() === "fr" ? "fr" : "en";
+document.documentElement.lang = language;
+// `text` in the reader's language, `#` standing for `value`.
+const say = (text, value) => ((language === "fr" && FRENCH[text]) || text).replace("#", value);
+const label = (id, text, key) => Object.assign(element(id), { title: say(text) + (key ? " (" + key + ")" : ""), ariaLabel: say(text) });
+label("zoom-in", "Zoom in", "+");
+label("zoom-out", "Zoom out", "−");
+label("fit", "Whole map", "0");
+label("show-markers", "Show or hide the markers", "M");
+label("open-search", "Search", "/");
+
+// --- Layers: the views of the world that were drawn. Their tiles lie on a plane: the view at
+// one pixel per block from above, or four across a block in iso.
+
+const bytesOf = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+function fitsOnScreen(keys) {
+  const low = [Infinity, Infinity], high = [-Infinity, -Infinity];
+  for (const key of keys) {
+    key.split(",").forEach((c, k) => {
+      low[k] = Math.min(low[k], c);
+      high[k] = Math.max(high[k], c);
+    });
+  }
+  return high[0] - low[0] <= 1 && high[1] - low[1] <= 1;
+}
+
+// A set of tiles: bits of their group (null when it is full) in the finest level, which tell
+// those of the next ones, then a set by level, until `isLast` takes one.
+function tileSet(groups, isLast) {
+  const bits = new Map(Object.entries(groups).map(([key, text]) => [key, text === 1 ? null : bytesOf(text)]));
+  const above = [new Set(bits.keys())];
+  while (!isLast(above.at(-1), above.length)) {
+    above.push(new Set([...above.at(-1)].map((key) => key.split(",").map((c) => Math.floor(c / 2)).join(","))));
+  }
+  return { bits, above };
+}
+
+function prepareMap() {
+  document.title = MAP.title + " · ourea";
+  element("title").textContent = MAP.title;
+  element("show-markers").hidden = MAP.markers.length === 0 && !MAP.players;
+  for (const each of MAP.layers) {
+    each.tiles = tileSet(each.groups, fitsOnScreen);
+    const levels = each.tiles.above.length;
+    // Over another map, the tiles that differ from its own.
+    if (each.base) each.ownTiles = tileSet(each.own, (_, count) => count >= levels);
+    each.maxLevel = MAP.groupLevel + levels - 1;
+    each.side = MAP.tile / each.finestZoom;
+  }
+}
+prepareMap();
+
+const hasTile = (level, tx, ty) => holds(layer.tiles, level, tx, ty);
+const isOwnTile = (level, tx, ty) => !layer.base || level >= layer.baseLevels || holds(layer.ownTiles, level, tx, ty);
+
+function holds(tiles, level, tx, ty) {
+  if (level >= MAP.groupLevel) return tiles.above[level - MAP.groupLevel].has(tx + "," + ty);
+  const across = 2 ** (MAP.groupLevel - level), side = 2 ** MAP.groupLevel, width = 2 ** level;
+  const bits = tiles.bits.get(Math.floor(tx / across) + "," + Math.floor(ty / across));
+  if (!bits) return bits === null;
+  const left = remainder(tx, across) * width, top = remainder(ty, across) * width;
+  for (let y = top; y < top + width; y++) {
+    for (let x = left; x < left + width; x++) {
+      if (bits[(y * side + x) >> 3] & (1 << (x & 7))) return true;
+    }
+  }
+  return false;
+}
+
+// Of the finest tiles that hold nothing: the sea goes on there.
+function seaImage(level) {
+  const levels = layer.base ? layer.baseLevels : layer.maxLevel + 1;
+  return tileImage(Math.min(level, levels - 1), "sea", null);
+}
+
+let layer = MAP.layers.find((each) => each.id === MAP.first) || MAP.layers[0];
+// The centre, on the plane, and the pixels of the screen by unit of the plane.
+const view = { x: 0, y: 0, scale: 1 };
+// The room a square of `blocks` takes on the plane, with the relief that stands on it.
+const relief = () => (layer.view === "iso" ? 2 * Math.max(layer.extent[4] - SEA, 0) : 0);
+const roomOf = (blocks) => (layer.view === "iso" ? [4 * blocks, 2 * blocks + relief()] : [blocks, blocks]);
+const maxScale = () => layer.finestZoom * 4;
+function minScale() {
+  const smallest = layer.finestZoom / 2 ** layer.maxLevel / 2;
+  if (!MAP.widestView) return smallest;
+  const [width, height] = roomOf(MAP.widestView);
+  return clamp(Math.min(canvas.clientWidth / width, canvas.clientHeight / height), smallest, maxScale());
+}
+
+function toPlane(x, y, z) {
+  const [a, b, c] = layer.axes;
+  return [a[0] * x + b[0] * y + c[0] * z, a[1] * x + b[1] * y + c[1] * z];
+}
+// The column whose block at height `y` shows at a point of the plane.
+function toColumn([px, py], y) {
+  const [a, b, c] = layer.axes;
+  px -= b[0] * y;
+  py -= b[1] * y;
+  const size = a[0] * c[1] - a[1] * c[0];
+  return [(px * c[1] - py * c[0]) / size, (py * a[0] - px * a[1]) / size];
+}
+
+// The mean height of the ground in each chunk, loaded aside.
+const SEA = 63;
+const surfaces = {};
+function surfaceAt(x, z) {
+  const [cx, cz] = [Math.floor(x / 16), Math.floor(z / 16)];
+  const region = surfaces[layer.data]?.get(Math.floor(cx / 32) + "," + Math.floor(cz / 32));
+  const value = region ? region[remainder(cz, 32) * 32 + remainder(cx, 32)] : 0;
+  return value ? value * 2 - 130 : null;
+}
+// The column the eye meets first, going down from the sky, and its height.
+function toWorld(point) {
+  if (layer.view === "iso") {
+    for (let y = 384; y >= -128; y -= 2) {
+      const [x, z] = toColumn(point, y);
+      const surface = surfaceAt(x, z);
+      if (surface !== null && surface + 1 >= y) return { x, y: surface, z };
+    }
+  }
+  const [x, z] = toColumn(point, SEA);
+  return { x, y: surfaceAt(x, z) ?? SEA, z };
+}
+
+const loaded = new Set();
+function load(name) {
+  if (loaded.has(name)) return;
+  loaded.add(name);
+  runFile(name, MAP.version);
+}
+// `version` keeps the browser from taking an older file it remembers.
+function runFile(name, version) {
+  const script = make("script", { src: "data/" + name + ".js?" + version });
+  script.onload = script.onerror = () => script.remove();
+  document.head.append(script);
+}
+function onSurface(id, regions) {
+  surfaces[id] = new Map(Object.entries(regions).map(([key, text]) => [key, bytesOf(text)]));
+  requestDraw();
+}
+
+// --- Drawing
+
+// By tile: its address, its image, and the one it replaces until it is loaded.
+const images = new Map();
+const MAX_IMAGES = 1500;
+const isReady = (image) => image && image.complete && image.naturalWidth > 0;
+const imageToShow = (tile) => (tile && isReady(tile.image) ? tile.image : tile?.previous);
+function tileImage(level, tx, ty) {
+  const key = layer.id + "/" + level + "/" + (tx === "sea" ? tx : tx + "_" + ty);
+  const isOwn = tx === "sea" ? !layer.base : isOwnTile(level, tx, ty);
+  const [folder, version] = isOwn ? ["", layer.version] : [layer.base + "/", layer.baseVersion];
+  const address = folder + "tiles/" + key + "." + layer.extension + "?" + version;
+  let tile = images.get(key);
+  if (tile?.address !== address) {
+    tile = { address, image: make("img", { onload: requestDraw, src: address }), previous: imageToShow(tile) };
+  }
+  // Those used last stay longest.
+  images.delete(key);
+  images.set(key, tile);
+  return imageToShow(tile);
+}
+
+function middleOfMap() {
+  const [x0, x1, z0, z1] = layer.extent;
+  const [x, y] = toPlane((x0 + x1 + 1) / 2, SEA, (z0 + z1 + 1) / 2);
+  return { x, y: y - relief() / 2 };
+}
+function wholeMap() {
+  const [x0, y0, x1, y1] = layer.bounds.map((c) => c * layer.side);
+  const scale = Math.min(canvas.clientWidth / (x1 - x0), canvas.clientHeight / (y1 - y0)) * 0.92;
+  const middle = MAP.widestView ? middleOfMap() : { x: (x0 + x1) / 2, y: (y0 + y1) / 2 };
+  return { ...middle, scale: clamp(scale, minScale(), maxScale()) };
+}
+const screenToPlane = (sx, sy) =>
+  [view.x + (sx - canvas.clientWidth / 2) / view.scale, view.y + (sy - canvas.clientHeight / 2) / view.scale];
+const planeToScreen = ([x, y]) =>
+  [(x - view.x) * view.scale + canvas.clientWidth / 2, (y - view.y) * view.scale + canvas.clientHeight / 2];
+
+// --- Moving: the view glides to where it is sent.
+
+const isCalm = matchMedia("(prefers-reduced-motion: reduce)");
+const [GLIDE, FLIGHT] = [70, 550];
+// A zoom under way: its last scale, and the point of the plane that stays at one of the screen.
+let zooming = null;
+// A trip under way: from a view to another.
+let flight = null;
+let lastFrame = 0;
+
+function zoomAt(factor, sx, sy, isDirect = false) {
+  flight = null;
+  const scale = clamp((zooming?.scale ?? view.scale) * factor, minScale(), maxScale());
+  zooming = { scale, sx, sy, at: screenToPlane(sx, sy), isDirect: isDirect || isCalm.matches };
+  requestDraw();
+}
+function flyTo(next) {
+  zooming = null;
+  if (isCalm.matches || document.hidden) Object.assign(view, next);
+  else flight = { from: { ...view }, to: next, start: performance.now() };
+  requestDraw();
+}
+function stopMoving() {
+  zooming = flight = null;
+}
+
+function move(now) {
+  const passed = Math.min(now - lastFrame, 50);
+  lastFrame = now;
+  if (zooming) {
+    const { scale, sx, sy, at, isDirect } = zooming;
+    const left = Math.log(scale / view.scale) * (isDirect ? 0 : Math.exp(-passed / GLIDE));
+    view.scale = Math.abs(left) < 0.002 ? scale : scale / Math.exp(left);
+    view.x = at[0] - (sx - canvas.clientWidth / 2) / view.scale;
+    view.y = at[1] - (sy - canvas.clientHeight / 2) / view.scale;
+    if (view.scale === scale) zooming = null;
+  }
+  if (flight) {
+    const { from, to, start } = flight;
+    const share = clamp((now - start) / FLIGHT, 0, 1);
+    const eased = 1 - (1 - share) ** 3;
+    view.scale = from.scale * (to.scale / from.scale) ** eased;
+    // As the scale changes, so that the way looks straight.
+    const way = Math.abs(to.scale / from.scale - 1) < 0.01 ? eased : (1 / from.scale - 1 / view.scale) / (1 / from.scale - 1 / to.scale);
+    view.x = from.x + (to.x - from.x) * way;
+    view.y = from.y + (to.y - from.y) * way;
+    if (share === 1) flight = null;
+  }
+}
+
+// The middle of the screen stays over the map. When the zoom has a limit, so do the sides: they
+// go no further than the map, or than what is seen from farthest.
+function stayOnMap() {
+  view.scale = clamp(view.scale, minScale(), maxScale());
+  const [x0, y0, x1, y1] = layer.bounds.map((c) => c * layer.side);
+  const middle = middleOfMap();
+  const within = (centre, middle, low, high, screen) => {
+    if (!MAP.widestView) return clamp(centre, low, high);
+    const farthest = screen / 2 / minScale(), shown = screen / 2 / view.scale;
+    return clamp(centre, Math.min(low, middle - farthest) + shown, Math.max(high, middle + farthest) - shown);
+  };
+  view.x = within(view.x, middle.x, x0, x1, canvas.clientWidth);
+  view.y = within(view.y, middle.y, y0, y1, canvas.clientHeight);
+}
+
+let drawPending = false;
+function requestDraw() {
+  if (!drawPending) {
+    drawPending = true;
+    requestAnimationFrame(draw);
+  }
+}
+
+function draw(now) {
+  drawPending = false;
+  move(now);
+  const target = followed && shownPlayers().find((player) => isSame(player, followed));
+  if (target && !flight) [view.x, view.y] = toPlane(target.x, heightOf(target), target.z);
+  stayOnMap();
+  const ratio = window.devicePixelRatio || 1;
+  const width = Math.round(canvas.clientWidth * ratio);
+  const height = Math.round(canvas.clientHeight * ratio);
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, width, height);
+  if (layer.sea) {
+    context.fillStyle = layer.sea;
+    context.fillRect(0, 0, width, height);
+  }
+  // Device pixels per unit of the plane.
+  const scale = view.scale * ratio;
+  const level = clamp(Math.floor(Math.log2(layer.finestZoom / scale)), 0, layer.maxLevel);
+  // Past the finest tiles, their pixels stay square.
+  context.imageSmoothingEnabled = scale < layer.finestZoom / 2 ** level;
+  context.imageSmoothingQuality = "high";
+  const side = layer.side * 2 ** level;
+  const left = view.x - width / 2 / scale;
+  const top = view.y - height / 2 / scale;
+  const toScreenX = (x) => Math.round((x - left) * scale);
+  const toScreenY = (y) => Math.round((y - top) * scale);
+  const [tx0, tx1] = [Math.floor(left / side), Math.floor((left + width / scale) / side)];
+  const [ty0, ty1] = [Math.floor(top / side), Math.floor((top + height / scale) / side)];
+  for (let ty = ty0; ty <= ty1; ty++) {
+    for (let tx = tx0; tx <= tx1; tx++) {
+      const isDrawn = hasTile(level, tx, ty);
+      if (!isDrawn && !layer.sea) continue;
+      const x = toScreenX(tx * side), y = toScreenY(ty * side);
+      const w = toScreenX((tx + 1) * side) - x, h = toScreenY((ty + 1) * side) - y;
+      const image = isDrawn ? tileImage(level, tx, ty) : seaImage(level);
+      if (image) {
+        context.drawImage(image, x, y, w, h);
+      } else if (isDrawn) {
+        drawFromCoarserLevel(level, tx, ty, x, y, w, h);
+      }
+    }
+  }
+  for (const key of images.keys()) {
+    if (images.size <= MAX_IMAGES) break;
+    images.delete(key);
+  }
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  drawPins();
+  updateHud();
+  if (zooming || flight || isAnyoneMoving()) requestDraw();
+}
+
+// While a tile loads, the same place from a coarser tile already there.
+function drawFromCoarserLevel(level, tx, ty, x, y, w, h) {
+  for (let up = 1; level + up <= layer.maxLevel && up <= 8; up++) {
+    const share = 2 ** up;
+    const [px, py] = [Math.floor(tx / share), Math.floor(ty / share)];
+    const image = imageToShow(images.get(layer.id + "/" + (level + up) + "/" + px + "_" + py));
+    if (image) {
+      const size = MAP.tile / share;
+      context.drawImage(image, (tx - px * share) * size, (ty - py * share) * size, size, size, x, y, w, h);
+      return;
+    }
+  }
+}
+
+// --- Pins: the markers of the save, the players online, and the blocks found.
+
+const COLORS = { spawn: "#ff8a5c", online: "#43d17a", player: "#43d17a", away: "#97a1ab", bed: "#ef6a63", place: ACCENT, found: "#3fb6e8" };
+// These stand on the ground like a pin on a map; the others are dots.
+const isPinned = ({ kind }) => kind === "place" || kind === "spawn";
+const PIN_HEIGHT = 19;
+const FONT = '600 12.5px system-ui, -apple-system, "Segoe UI", sans-serif';
+let showsMarkers = true;
+// The block whose places are shown: its name, the layer's data it comes from, and `[x, y, z]`s.
+let found = null;
+let chosen = null;
+// As last drawn.
+let pins = [];
+
+const readable = (name) => name.replaceAll("_", " ");
+const foundThing = ([x, y, z]) => ({ kind: "found", name: readable(found.name), x: x + 0.5, y: y + 1, z: z + 0.5, at: [x, y, z] });
+const heightOf = (thing) => thing.y ?? (surfaceAt(thing.x, thing.z) ?? SEA) + 1;
+const isSame = (a, b) =>
+  a && a.kind === b.kind && a.name === b.name && (a.kind === "online" || (a.x === b.x && a.y === b.y && a.z === b.z));
+
+function pinOf(thing) {
+  const [sx, sy] = planeToScreen(toPlane(thing.x, heightOf(thing), thing.z));
+  return { ...thing, sx, sy, headY: isPinned(thing) ? sy - PIN_HEIGHT : sy };
+}
+const isOnScreen = ({ sx, sy }) => sx > -20 && sy > -20 && sx < canvas.clientWidth + 20 && sy < canvas.clientHeight + 20;
+const pinAt = (sx, sy) => pins.findLast((pin) => Math.hypot(pin.sx - sx, pin.headY - sy) < (isPinned(pin) ? 13 : 10));
+
+function drawPins() {
+  pins = [];
+  if (found) {
+    const taken = new Set();
+    for (const place of found.places) {
+      const pin = pinOf(foundThing(place));
+      // Pins that would cover each other are drawn once.
+      const cell = Math.round(pin.sx / 5) + "," + Math.round(pin.sy / 5);
+      if (!isOnScreen(pin) || (taken.has(cell) && !isSame(chosen, pin))) continue;
+      taken.add(cell);
+      pins.push(pin);
+    }
+  }
+  if (showsMarkers) {
+    const markers = shownMarkers().map(pinOf).sort((a, b) => a.sy - b.sy);
+    pins.push(...[...markers, ...shownPlayers().map(pinOf)].filter(isOnScreen));
+  }
+  pins.forEach(drawPin);
+  context.font = FONT;
+  const hovered = mouse && pinAt(mouse[0], mouse[1]);
+  const labels = [];
+  if (hovered) {
+    const place = hovered.at || [hovered.x, hovered.y, hovered.z].filter((c) => c !== null).map(Math.floor);
+    drawLabel(hovered, hovered.name + "  " + place.join(", "), labels);
+  }
+  // The players' first: a place whose name has no room left keeps its pin alone.
+  const named = pins.filter((pin) => pin !== hovered && pin.kind !== "found");
+  named.filter((pin) => pin.kind === "online").forEach((pin) => drawLabel(pin, pin.name, labels));
+  named.filter((pin) => pin.kind !== "online").forEach((pin) => drawLabel(pin, pin.name, labels, !isSame(chosen, pin)));
+  canvas.classList.toggle("over-marker", Boolean(hovered));
+}
+
+function drawPin(pin) {
+  const { sx, sy, headY, kind } = pin;
+  const isChosen = isSame(chosen, pin);
+  context.save();
+  context.shadowColor = "rgba(0, 0, 0, 0.45)";
+  context.shadowBlur = 6;
+  context.shadowOffsetY = 2;
+  context.fillStyle = "#fff";
+  if (Number.isFinite(pin.yaw)) drawLook(pin);
+  const circle = (radius, color) => {
+    context.beginPath();
+    context.arc(sx, headY, radius, 0, 2 * Math.PI);
+    context.fillStyle = color;
+    context.fill();
+  };
+  const radius = isPinned(pin) ? (isChosen ? 12 : 10) : kind === "found" ? 5.5 : isChosen ? 9.5 : 8;
+  if (isPinned(pin)) {
+    context.beginPath();
+    context.arc(sx, headY, radius, Math.PI * 0.82, Math.PI * 2.18);
+    context.lineTo(sx, sy);
+    context.closePath();
+    context.fill();
+  } else {
+    circle(radius, "#fff");
+  }
+  context.restore();
+  circle(radius - (kind === "found" ? 1.5 : 2.2), COLORS[kind]);
+  if (isPinned(pin)) circle(2.8, "rgba(20, 24, 31, 0.8)");
+}
+
+// The way a player looks: 0 is south, 90 west.
+function drawLook({ x, y, z, yaw, sx, sy }) {
+  const turn = (yaw * Math.PI) / 180;
+  const [fx, fy] = planeToScreen(toPlane(x - Math.sin(turn), y, z + Math.cos(turn)));
+  const angle = Math.atan2(fy - sy, fx - sx);
+  const side = (change, length) => [sx + Math.cos(angle + change) * length, sy + Math.sin(angle + change) * length];
+  context.beginPath();
+  context.moveTo(...side(0, 17));
+  context.lineTo(...side(0.85, 8));
+  context.lineTo(...side(-0.85, 8));
+  context.fill();
+}
+
+// Below the labels already drawn that it would cover, or not at all when it `mayHide`.
+function drawLabel(pin, text, labels, mayHide = false) {
+  const [x, width, height] = [pin.sx + 15, context.measureText(text).width + 16, 22];
+  let y = pin.headY - height / 2;
+  const covered = () =>
+    labels.find((other) => Math.abs(other.y - y) < height + 2 && other.x < x + width + 2 && x < other.x + other.width + 2);
+  for (let other = covered(); other; other = covered()) {
+    if (mayHide) return;
+    y = other.y + height + 3;
+  }
+  labels.push({ x, y, width });
+  context.beginPath();
+  context.roundRect(x, y, width, height, 7);
+  context.fillStyle = "rgba(16, 20, 28, 0.8)";
+  context.fill();
+  context.lineWidth = 1;
+  context.strokeStyle = "rgba(255, 255, 255, 0.14)";
+  context.stroke();
+  context.textBaseline = "middle";
+  context.fillStyle = "#fff";
+  context.fillText(text, x + 8, y + height / 2 + 0.5);
+}
+
+function goTo(thing) {
+  const [x, y] = toPlane(thing.x, heightOf(thing), thing.z);
+  chosen = thing;
+  followed = thing.kind === "online" ? thing : null;
+  flyTo({ x, y, scale: Math.max(view.scale, layer.finestZoom / 2) });
+}
+
+// --- Players online, asked every second.
+
+const [A_SECOND, TOO_OLD] = [1000, 15000];
+// By name: where they were shown, where they are, and when that was learned.
+const online = new Map();
+// The player the view goes with, until it is moved.
+let followed = null;
+let lastNews = { count: null, time: 0 };
+
+const progressOf = ({ since }) => Math.min((performance.now() - since) / A_SECOND, 1);
+const isAnyoneMoving = () => showsMarkers && [...online.values()].some((player) => player.from && progressOf(player) < 1);
+function placeOf({ from, to, ...player }) {
+  const share = from ? progressOf(player) : 1;
+  const between = (key) => (share < 1 ? from[key] + (to[key] - from[key]) * share : to[key]);
+  return { ...to, x: between("x"), y: between("y"), z: between("z") };
+}
+const shownPlayers = () => [...online.values()].map(placeOf).filter((player) => player.dimension === layer.dimension);
+// Those of the save, but the players online. The others are no longer where they are shown.
+function shownMarkers() {
+  const names = new Set([...online.keys()].flatMap((name) => [name, ...name.split(" ")]));
+  const markers = MAP.markers.filter((marker) => marker.dimension === layer.dimension);
+  if (!MAP.players) return markers;
+  return markers
+    .filter((marker) => marker.kind !== "player" || !names.has(marker.name))
+    .map((marker) => (marker.kind === "player" ? { ...marker, kind: "away" } : marker));
+}
+
+// `count` changes each time the list is written.
+function onPlayers(list, count) {
+  if (!Array.isArray(list) || (count !== undefined && count === lastNews.count)) return;
+  lastNews = { count, time: Date.now() };
+  showPlayers(list);
+}
+function showPlayers(list) {
+  const before = new Map(online);
+  online.clear();
+  for (const { name, x, y, z, yaw, dimension } of list) {
+    if (!name || !Number.isFinite(x) || !Number.isFinite(z)) continue;
+    const to = { kind: "online", name: String(name), x, y: Number.isFinite(y) ? y : null, z, yaw };
+    to.dimension = String(dimension ?? "overworld").replace("minecraft:", "").replace("the_", "");
+    const old = before.get(to.name);
+    const from = old && placeOf(old);
+    const isWalk = from && from.dimension === to.dimension && from.y !== null && to.y !== null
+      && Math.hypot(from.x - x, from.y - y, from.z - z) < 100;
+    online.set(to.name, { from: isWalk ? from : null, to, since: performance.now() });
+  }
+  if (!found && [...before.keys()].join() !== [...online.keys()].join()) updateResults();
+  requestDraw();
+}
+
+async function askPlayers() {
+  clearTimeout(askPlayers.timer);
+  if (document.hidden || !MAP.players) return;
+  if (MAP.players === "data/players.js") {
+    runFile("players", Date.now());
+  } else {
+    try {
+      const answer = await fetch(MAP.players, { cache: "no-store", signal: AbortSignal.timeout(5000) });
+      const content = answer.ok ? await answer.json() : null;
+      onPlayers(Array.isArray(content) ? content : content?.players);
+    } catch {
+      // Asked again soon.
+    }
+  }
+  const age = Date.now() - lastNews.time;
+  if (online.size && age > TOO_OLD) showPlayers([]);
+  clearTimeout(askPlayers.timer);
+  askPlayers.timer = setTimeout(askPlayers, age > TOO_OLD ? 5 * A_SECOND : A_SECOND);
+}
+
+// --- Search
+
+const MAX_LISTED = 200;
+const blocks = {};
+function onFound(id, names) {
+  blocks[id] = names;
+  if (found?.data !== id) return updateResults();
+  const numbers = names[found.name] || [];
+  const places = new Set();
+  for (let i = 0; i < numbers.length; i += 3) places.add(numbers.slice(i, i + 3).join());
+  // Finding again closes what is chosen: only when it has to.
+  if (places.size !== found.places.length || found.places.some((place) => !places.has(place.join()))) find(found.name);
+}
+
+function addResult(kind, name, detail, onclick) {
+  const button = make("button", { onclick });
+  const dot = make("span", { className: "dot" });
+  dot.style.background = COLORS[kind];
+  button.append(dot, make("span", { textContent: name }), make("small", { textContent: detail }));
+  element("results").append(button);
+}
+
+function updateResults() {
+  const list = element("results");
+  list.replaceChildren();
+  if (found) return listFound();
+  const query = element("search").value.trim().toLowerCase();
+  if (!query && document.activeElement !== element("search")) return;
+  if (layer.hasBlocks) load(layer.data + "-blocks");
+  for (const marker of [...shownPlayers(), ...shownMarkers()]) {
+    if (!marker.name.toLowerCase().includes(query)) continue;
+    const detail = marker.kind === "online" ? say("online") : Math.floor(marker.x) + ", " + Math.floor(marker.z);
+    addResult(marker.kind, marker.name, detail, () => goTo(marker));
+  }
+  const known = blocks[layer.data];
+  if (known) {
+    const names = Object.keys(known).filter((name) => readable(name).includes(query.replaceAll("_", " ")));
+    names.sort((a, b) => known[b].length - known[a].length);
+    for (const name of names) {
+      addResult("found", readable(name), (known[name].length / 3).toLocaleString(language), () => find(name));
+    }
+  }
+  if (!list.childElementCount) list.append(make("p", { textContent: say(known || !layer.hasBlocks ? "Nothing found" : "Loading…") }));
+}
+
+function find(name) {
+  const numbers = blocks[layer.data][name] || [];
+  const places = [];
+  for (let i = 0; i < numbers.length; i += 3) places.push(numbers.slice(i, i + 3));
+  // The nearest to the middle of the screen first.
+  const centre = toWorld([view.x, view.y]);
+  const distance = ([x, , z]) => Math.hypot(x - centre.x, z - centre.z);
+  places.sort((a, b) => distance(a) - distance(b));
+  found = { name, data: layer.data, places };
+  updateResults();
+  requestDraw();
+}
+
+function updateSearch() {
+  const text = say(layer.hasBlocks ? "Search a block or a place" : "Search a place");
+  element("search").placeholder = text;
+  element("search").ariaLabel = text;
+}
+
+function listFound() {
+  addResult("found", "‹ " + readable(found.name), say("back"), () => {
+    found = chosen = null;
+    element("search").focus();
+    requestDraw();
+  });
+  for (const place of found.places.slice(0, MAX_LISTED)) addResult("found", place.join(", "), "", () => goTo(foundThing(place)));
+  const more = found.places.length - MAX_LISTED;
+  if (more > 0) element("results").append(make("p", { textContent: say("and # more on the map", more.toLocaleString(language)) }));
+}
+
+element("search").addEventListener("input", () => {
+  found = chosen = null;
+  updateResults();
+  requestDraw();
+});
+element("search").addEventListener("focus", updateResults);
+
+// --- Choosing a layer
+
+const capitalized = (text) => text[0].toUpperCase() + text.slice(1);
+const TRAITS = [
+  { of: (each) => each.dimension, label: (name) => say(capitalized(name)) },
+  {
+    of: (each) => (each.maxY === null ? "" : (each.cut ? "Cut at " : "Below ") + each.maxY),
+    label: (text) => (text ? say(text.replace(/-?\d+$/, "#"), text.split(" ").at(-1)) : say("Surface")),
+  },
+  { of: (each) => each.view, label: (kind) => say(kind === "top" ? "From above" : "Isometric") },
+  { of: (each) => each.from, label: (from) => say("From " + from) },
+  { of: (each) => each.time, label: (time) => say(capitalized(time)) },
+];
+
+function choose(next) {
+  if (next === layer) return;
+  stopMoving();
+  const { x, y, z } = toWorld([view.x, view.y]);
+  const width = (each) => (each.view === "iso" ? 2 : 1);
+  const blockWidth = view.scale * width(layer);
+  const sameGround = next.data === layer.data;
+  layer = next;
+  load(layer.data + "-surface");
+  [view.x, view.y] = toPlane(x, sameGround ? y : surfaceAt(x, z) ?? SEA, z);
+  view.scale = clamp(blockWidth / width(layer), minScale(), maxScale());
+  if (found && found.data !== layer.data) found = chosen = null;
+  updateLayers();
+  updateResults();
+  requestDraw();
+}
+
+// A row of buttons by trait the layers differ in, among those sharing the traits before it.
+function updateLayers() {
+  updateSearch();
+  element("depth").hidden = !layer.sea;
+  const likeness = (other) => TRAITS.filter((trait) => trait.of(other) === trait.of(layer)).length;
+  const rows = TRAITS.map((trait, i) => {
+    const alike = MAP.layers.filter((other) => TRAITS.slice(0, i).every((before) => before.of(other) === before.of(layer)));
+    const values = [...new Set(alike.map(trait.of))];
+    if (values.length < 2) return "";
+    const row = make("div", { className: "choices" });
+    for (const value of values) {
+      const closest = alike.filter((other) => trait.of(other) === value).reduce((a, b) => (likeness(b) > likeness(a) ? b : a));
+      const button = make("button", { textContent: trait.label(value), onclick: () => choose(closest) });
+      button.setAttribute("aria-pressed", String(trait.of(layer) === value));
+      row.append(button);
+    }
+    return row;
+  });
+  element("layers").replaceChildren(...rows.filter(Boolean));
+  showSide();
+}
+
+// Embedded, the search only shows when asked for, and the title never.
+let isSearching = !isEmbedded;
+function showSide() {
+  element("title").hidden = isEmbedded;
+  element("seek").hidden = !isSearching;
+  element("side").hidden = !isSearching && !element("layers").childElementCount;
+  element("open-search").hidden = !isEmbedded;
+  element("open-search").setAttribute("aria-expanded", String(isSearching));
+}
+function openSearch(isOpen = true) {
+  isSearching = isOpen || !isEmbedded;
+  showSide();
+  if (isOpen) element("search").focus();
+}
+
+function updateHud() {
+  element("hud").hidden = !mouse;
+  if (mouse) {
+    const { x, z } = toWorld(screenToPlane(mouse[0], mouse[1]));
+    // In iso, the height of the ground is only known by chunk.
+    const about = layer.view === "top" ? "" : "≈ ";
+    element("hud").textContent = "x " + about + Math.floor(x) + "   z " + about + Math.floor(z);
+  }
+  element("zoom-in").disabled = view.scale >= maxScale() * 0.999;
+  element("zoom-out").disabled = view.scale <= minScale() * 1.001;
+  // Browsers refuse addresses that change too often.
+  keepPlace.timer ??= setTimeout(keepPlace, 300);
+}
+function keepPlace() {
+  keepPlace.timer = null;
+  const [x, z] = toColumn([view.x, view.y], SEA).map(Math.round);
+  const hash = "#" + [x, z, +view.scale.toFixed(3), layer.id].join(",");
+  if (!followed && location.hash !== hash) history.replaceState(null, "", hash);
+}
+
+// --- Mouse, fingers and keys. Dragging with the mouse or one finger, pinching with two.
+
+let mouse = null;
+const pointers = new Map();
+let pinch = null;
+let pressed = null;
+canvas.addEventListener("pointerdown", (event) => {
+  canvas.setPointerCapture(event.pointerId);
+  pointers.set(event.pointerId, [event.clientX, event.clientY]);
+  pressed = pointers.size === 1 ? [event.clientX, event.clientY] : null;
+  element("search").blur();
+  canvas.classList.add("dragging");
+});
+canvas.addEventListener("pointermove", (event) => {
+  mouse = [event.clientX, event.clientY];
+  const previous = pointers.get(event.pointerId);
+  if (event.pointerType !== "mouse") mouse = null;
+  if (!previous) return requestDraw();
+  pointers.set(event.pointerId, [event.clientX, event.clientY]);
+  if (pointers.size === 1) {
+    followed = null;
+    stopMoving();
+    view.x -= (event.clientX - previous[0]) / view.scale;
+    view.y -= (event.clientY - previous[1]) / view.scale;
+  } else if (pointers.size === 2) {
+    const [a, b] = [...pointers.values()];
+    const distance = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    const middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    if (pinch) zoomAt(distance / pinch, middle[0], middle[1], true);
+    pinch = distance;
+  }
+  requestDraw();
+});
+const release = (event) => {
+  pointers.delete(event.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (pointers.size === 0) canvas.classList.remove("dragging");
+};
+canvas.addEventListener("pointerup", (event) => {
+  release(event);
+  const isClick = pressed && Math.hypot(event.clientX - pressed[0], event.clientY - pressed[1]) < 4;
+  const pin = isClick && pinAt(event.clientX, event.clientY);
+  if (pin) goTo(pin);
+  pressed = null;
+});
+canvas.addEventListener("pointercancel", release);
+canvas.addEventListener("pointerleave", () => { mouse = null; requestDraw(); });
+canvas.addEventListener("wheel", (event) => {
+  event.preventDefault();
+  const lines = event.deltaMode === 1 ? 40 : 1;
+  zoomAt(Math.exp(-event.deltaY * lines * 0.0015), event.clientX, event.clientY);
+}, { passive: false });
+canvas.addEventListener("dblclick", (event) => zoomAt(2, event.clientX, event.clientY));
+
+const zoomAtCentre = (factor) => zoomAt(factor, canvas.clientWidth / 2, canvas.clientHeight / 2);
+const showAll = () => { followed = null; flyTo(wholeMap()); };
+function toggleMarkers() {
+  showsMarkers = !showsMarkers;
+  element("show-markers").setAttribute("aria-pressed", String(showsMarkers));
+  requestDraw();
+}
+element("zoom-in").onclick = () => zoomAtCentre(2);
+element("zoom-out").onclick = () => zoomAtCentre(0.5);
+element("fit").onclick = showAll;
+element("show-markers").onclick = toggleMarkers;
+element("open-search").onclick = () => openSearch(!isSearching);
+element("search").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") element("results").querySelector("button")?.click();
+  if (event.key !== "Escape") return;
+  element("search").value = "";
+  element("search").blur();
+  openSearch(false);
+  found = chosen = null;
+  updateResults();
+  requestDraw();
+});
+window.addEventListener("keydown", (event) => {
+  if (event.target === element("search") || event.ctrlKey || event.metaKey || event.altKey) return;
+  const step = 160 / view.scale;
+  const go = (dx, dy) => () => {
+    followed = null;
+    const from = flight?.to ?? view;
+    flyTo({ x: from.x + dx * step, y: from.y + dy * step, scale: view.scale });
+  };
+  const actions = {
+    "+": () => zoomAtCentre(2), "=": () => zoomAtCentre(2), "-": () => zoomAtCentre(0.5), "0": showAll,
+    m: toggleMarkers, "/": () => openSearch(),
+    ArrowLeft: go(-1, 0), ArrowRight: go(1, 0), ArrowUp: go(0, -1), ArrowDown: go(0, 1),
+  };
+  if (actions[event.key]) { event.preventDefault(); actions[event.key](); }
+});
+window.addEventListener("resize", requestDraw);
+
+// The address keeps the place: `#x,z,scale,layer`.
+function goToAddress() {
+  const [x, z, scale, id] = location.hash.slice(1).split(",");
+  if (![x, z, scale].every((part) => part && Number.isFinite(Number(part)))) return false;
+  layer = MAP.layers.find((each) => each.id === id) || layer;
+  followed = null;
+  stopMoving();
+  [view.x, view.y] = toPlane(Number(x), SEA, Number(z));
+  view.scale = clamp(Number(scale), minScale(), maxScale());
+  load(layer.data + "-surface");
+  updateLayers();
+  requestDraw();
+  return true;
+}
+
+// --- Following the map: when it is drawn again, what changed replaces what is shown.
+
+const [OFTEN, SELDOM, A_WHILE] = [5000, 30000, 300000];
+let lastChange = Date.now();
+function lookForChanges() {
+  clearTimeout(lookForChanges.timer);
+  if (document.hidden) return;
+  runFile("version", Date.now());
+  lookForChanges.timer = setTimeout(lookForChanges, Date.now() - lastChange < A_WHILE ? OFTEN : SELDOM);
+}
+function onVersion(version) {
+  if (version !== MAP.version) runFile("map", version);
+}
+function onMap(next) {
+  if (next.version === MAP.version || next.layers.length === 0) return;
+  const [id, shown] = [layer.id, [...loaded]];
+  MAP = next;
+  lastChange = Date.now();
+  prepareMap();
+  layer = MAP.layers.find((each) => each.id === id) || MAP.layers[0];
+  loaded.clear();
+  shown.forEach(load);
+  load(layer.data + "-surface");
+  updateLayers();
+  if (!found) updateResults();
+  askPlayers();
+  requestDraw();
+}
+
+if (layer) {
+  load(layer.data + "-surface");
+  window.addEventListener("hashchange", goToAddress);
+  if (!goToAddress()) Object.assign(view, wholeMap());
+  updateLayers();
+  requestDraw();
+  document.addEventListener("visibilitychange", () => { lookForChanges(); askPlayers(); });
+  lookForChanges();
+  askPlayers();
+}
+</script>
+</body>
+</html>
