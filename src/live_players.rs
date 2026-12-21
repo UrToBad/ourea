@@ -36,6 +36,11 @@ pub fn parse_source(text: &str) -> Result<Source, String> {
     Ok(Source::Rcon(if has_port { server.to_owned() } else { format!("{server}:25575") }))
 }
 
+/// The address of an image of the head of any player.
+pub fn parse_heads(text: &str) -> Result<String, String> {
+    if text.contains("{name}") { Ok(text.to_owned()) } else { Err("`{name}` has to stand for the name of the player".into()) }
+}
+
 /// From `OUREA_RCON_PASSWORD`, or from the file `OUREA_RCON_PASSWORD_FILE` names.
 pub fn password() -> Result<String> {
     if let Ok(password) = env::var("OUREA_RCON_PASSWORD") {
@@ -260,6 +265,8 @@ mod tests {
         assert_eq!(parse_source("rcon://10.0.0.1:1234/"), Ok(Source::Rcon("10.0.0.1:1234".into())));
         assert_eq!(parse_source("/api/players"), Ok(Source::Address("/api/players".into())));
         assert!(parse_source("rcon://:secret@localhost").is_err());
+        assert!(parse_heads("https://example.com/{name}.png").is_ok());
+        assert!(parse_heads("https://example.com/Alice.png").is_err());
     }
 
     #[test]

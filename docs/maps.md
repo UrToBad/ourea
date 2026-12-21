@@ -106,6 +106,20 @@ Or from your own plugin or API: give an address, that the page itself reads ever
 
 Everyone who can open the map sees the players: choose whom you share it with.
 
+### Heads
+
+Players are green dots. To show their heads instead, with a beam towards what they look at, tell where the images are:
+
+```sh
+ourea "world" --tiles map --watch --live-players rcon://localhost:25575 \
+  --player-heads "https://mc-heads.net/avatar/{name}/64"
+```
+
+`{name}` stands for the name of the player. Any square image will do, from a public service or your own. Browsers ask for
+it themselves: the service sees the addresses of the visitors and the names of the players, but not the address of the map.
+A player whose image cannot be loaded stays a dot. If your site sends a `Content-Security-Policy`, allow the service in
+its `img-src`.
+
 ## Adding buildings to a world
 
 `--buildings FILE` lays schematics over the world before drawing it, without changing its files. It works for images and

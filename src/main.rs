@@ -227,6 +227,16 @@ struct Args {
 
     #[arg(
         long,
+        value_name = "ADDRESS",
+        requires = "live_players",
+        value_parser = live_players::parse_heads,
+        help = "With --live-players: show the heads of the players, from the address of an image where `{name}` stands for \
+                the name of the player"
+    )]
+    player_heads: Option<String>,
+
+    #[arg(
+        long,
         value_name = "FILE",
         requires = "tiles",
         help = "With --tiles: places to point out, one `x,z name` by line (after `nether:` or `end:` for those dimensions)"
@@ -734,6 +744,8 @@ fn write_map(map: &MapToDraw, start: Instant, loaded: &OnceLock<Option<Textures>
         live_players::Source::Rcon(_) => live_players::FILE,
     });
 
+    let player_heads = args.player_heads.as_deref();
+
     if is_schematic && sought.is_some() {
         bail!("blocks are only searched in worlds, not in schematics");
     }
@@ -747,7 +759,7 @@ fn write_map(map: &MapToDraw, start: Instant, loaded: &OnceLock<Option<Textures>
         let base = None;
         let (endless_sea, widest_view) = (args.endless_sea, args.widest_view);
         let map = tiles::Map {
-            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, endless_sea, widest_view, base,
+            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, player_heads, endless_sea, widest_view, base,
         };
         map.write(dir, |_, _| ())
     } else {
@@ -765,7 +777,7 @@ fn write_map(map: &MapToDraw, start: Instant, loaded: &OnceLock<Option<Textures>
         let base = args.base_map.as_deref();
         let (endless_sea, widest_view) = (args.endless_sea, args.widest_view);
         let map = tiles::Map {
-            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, endless_sea, widest_view, base,
+            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, player_heads, endless_sea, widest_view, base,
         };
         map.write(dir, |done, total| {
             if total > 1 {

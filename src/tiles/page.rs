@@ -81,9 +81,11 @@ pub fn write(dir: &Path, map: &Map, first: &str) -> Result<usize> {
         })
         .collect();
     let players = map.live_players.map(|address| format!("\"players\":{},", json_string(address))).unwrap_or_default();
+    let heads = map.player_heads.filter(|_| map.live_players.is_some());
+    let heads = heads.map(|address| format!("\"heads\":{},", json_string(address))).unwrap_or_default();
     let widest = map.widest_view.map(|blocks| format!("\"widestView\":{blocks},")).unwrap_or_default();
     let content = format!(
-        "{players}{widest}\"title\":{},\"tile\":{TILE_PIXELS},\"groupLevel\":{GROUP_LEVEL},\"first\":{},\n\"markers\":[{}],\n\"layers\":[{}]}}",
+        "{players}{heads}{widest}\"title\":{},\"tile\":{TILE_PIXELS},\"groupLevel\":{GROUP_LEVEL},\"first\":{},\n\"markers\":[{}],\n\"layers\":[{}]}}",
         json_string(map.title),
         json_string(first),
         markers.join(",\n"),

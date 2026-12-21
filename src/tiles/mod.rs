@@ -68,6 +68,8 @@ pub struct Map<'a> {
     pub markers: Vec<Marker>,
     /// Where the page finds the players online, if it shows them.
     pub live_players: Option<&'a str>,
+    /// The image of the head of a player, with `{name}` in its address.
+    pub player_heads: Option<&'a str>,
     /// Carries the sea around the world on to the horizon.
     pub endless_sea: bool,
     /// The farthest the page zooms out: until a square of this many blocks fits the screen.
