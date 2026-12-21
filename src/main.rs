@@ -190,6 +190,14 @@ struct Args {
 
     #[arg(
         long,
+        requires = "endless_sea",
+        help = "With --endless-sea --view iso: write next to each tile an image telling where the sea is seen, for other \
+                programs to draw their own"
+    )]
+    sea_mask: bool,
+
+    #[arg(
+        long,
         value_name = "BLOCKS",
         requires = "tiles",
         value_parser = clap::value_parser!(u32).range(16..),
@@ -354,6 +362,9 @@ fn main() -> Result<()> {
     }
     if args.fine && !args.has_iso() {
         bail!("--fine is for the iso view, the one from above already shows whole textures: add --view iso");
+    }
+    if args.sea_mask && !args.has_iso() {
+        bail!("--sea-mask is for the iso view: add --view iso");
     }
     if args.tiles.is_some() && args.turntable {
         bail!("--turntable writes an image: leave out --tiles");
@@ -757,9 +768,9 @@ fn write_map(map: &MapToDraw, start: Instant, loaded: &OnceLock<Option<Textures>
         let options = Options { textures: loaded.as_ref(), ..options(args, None) };
         let source = tiles::Source::Schematic { grid: &grid, options, stamp: modified.as_nanos() as i64 };
         let base = None;
-        let (endless_sea, widest_view) = (args.endless_sea, args.widest_view);
+        let (endless_sea, sea_mask, widest_view) = (args.endless_sea, args.sea_mask, args.widest_view);
         let map = tiles::Map {
-            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, player_heads, endless_sea, widest_view, base,
+            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, player_heads, endless_sea, sea_mask, widest_view, base,
         };
         map.write(dir, |_, _| ())
     } else {
@@ -775,9 +786,9 @@ fn write_map(map: &MapToDraw, start: Instant, loaded: &OnceLock<Option<Textures>
         let load_textures = || loaded.get_or_init(|| textures::load_for_world(&args.world, Some(jar.as_deref()?))).as_ref();
         let source = tiles::Source::World { files: &files, options, load_textures: &load_textures };
         let base = args.base_map.as_deref();
-        let (endless_sea, widest_view) = (args.endless_sea, args.widest_view);
+        let (endless_sea, sea_mask, widest_view) = (args.endless_sea, args.sea_mask, args.widest_view);
         let map = tiles::Map {
-            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, player_heads, endless_sea, widest_view, base,
+            title: &title, world, dimension: args.dimension, views, source, textures, sought, markers, live_players, player_heads, endless_sea, sea_mask, widest_view, base,
         };
         map.write(dir, |done, total| {
             if total > 1 {

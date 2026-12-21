@@ -25,11 +25,12 @@ pub fn describe(map: &Map, view: View, (scan, extent): (&str, [i32; 5]), options
     };
     let max_y = options.max_y.map_or("null".to_owned(), |y| y.to_string());
     let sea = sea.map(|sea| format!("\"sea\":\"rgb({})\",", sea.color.map(|c| c.to_string()).join(","))).unwrap_or_default();
+    let mask = if map.has_sea_mask(view) { "\"seaMask\":true," } else { "" };
     // From the world to the plane tiles are laid on: what one block along x, y or z adds.
     let axis = |point: [f64; 3]| view.place_of(point).map(|c| c.to_string()).join(",");
     format!(
         "{}\n\"view\":\"{kind}\",\"from\":\"{from}\",\"time\":\"{time}\",\"dimension\":\"{}\",\"maxY\":{max_y},\"cut\":{},\
-         {sea}\"extent\":{extent:?},\"data\":\"{scan}\",\"finestZoom\":{},\"extension\":\"{}\",\"axes\":[[{}],[{}],[{}]]",
+         {sea}{mask}\"extent\":{extent:?},\"data\":\"{scan}\",\"finestZoom\":{},\"extension\":\"{}\",\"axes\":[[{}],[{}],[{}]]",
         map.world.replace('\n', " "),
         map.dimension.name(),
         options.cut,

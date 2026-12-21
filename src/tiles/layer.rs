@@ -18,7 +18,7 @@ use super::codec::{Reader, Writer};
 use super::geometry::{Place, TILE_PIXELS, Terrain, View};
 use super::scan::{ChunkPlace, Heights, Scan, load_heights, save_heights};
 use super::sea::{self, OpenSea};
-use crate::iso::{Pieces, Shot};
+use crate::iso::{Picture, Pieces, Shot};
 use crate::render::{Canvas, Grid, Window, top_down_window};
 use crate::textures::Textures;
 use crate::{jpeg, textures};
@@ -38,6 +38,8 @@ pub struct Settings<'a> {
     pub key: &'a str,
     pub description: String,
     pub sea: Option<OpenSea>,
+    /// Writes next to each tile where the sea is seen.
+    pub sea_mask: bool,
 }
 
 /// The layer of another map this one lies over.
@@ -197,7 +199,8 @@ pub struct Layer {
     pub state: State,
     haze_heights: (i32, i32),
     sea: Option<OpenSea>,
-    /// Its tile at each level, once needed.
+    sea_mask: bool,
+    /// The tile of the sea at each level, once needed.
     sea_tiles: Vec<Canvas>,
     pub drawn: usize,
 }
@@ -208,7 +211,7 @@ impl Layer {
         view: View,
         dir: PathBuf,
         state_path: PathBuf,
-        Settings { key, description, sea }: Settings,
+        Settings { key, description, sea, sea_mask }: Settings,
         scan: &Scan,
         base: Option<Base>,
     ) -> Result<(Layer, Vec<Task>)> {
@@ -219,6 +222,9 @@ impl Layer {
         let mut key = format!("{key} {low} {high} {}", view.finest_zoom());
         if let Some(OpenSea { sea, color }) = sea {
             key += &format!(" sea {} {} {color:?}", sea.level, sea.biome.index());
+        }
+        if sea_mask {
+            key += " mask";
         }
         let mut old = State::load(&state_path).unwrap_or_default();
         let mut released = HashSet::new();
@@ -261,7 +267,7 @@ impl Layer {
         let pending = stale.union(&released).copied().collect();
         let state = State { key, description, chunks, tiles: old.tiles, pending, pending_groups: old.pending_groups, overlay, version: old.version };
         let base_dir = base.map(|base| base.tiles_dir);
-        let layer = Layer { view, dir, base_dir, state_path, state, haze_heights, sea, sea_tiles: Vec::new(), drawn: 0 };
+        let layer = Layer { view, dir, base_dir, state_path, state, haze_heights, sea, sea_mask, sea_tiles: Vec::new(), drawn: 0 };
         fs::create_dir_all(&layer.dir).with_context(|| format!("creating {}", layer.dir.display()))?;
         if !layer.state.pending.is_empty() {
             layer.state.save(&layer.state_path)?;
@@ -291,7 +297,7 @@ impl Layer {
             }
         }
         self.load_sea()?;
-        let painter = Painter { view: self.view, pieces, grid, textures, sea: self.sea };
+        let painter = Painter { view: self.view, pieces, grid, textures, sea: self.sea, sea_mask: self.sea_mask };
         for task in tasks {
             for level in 0..=GROUP_LEVEL {
                 let level_dir = self.dir.join(level.to_string());
@@ -345,27 +351,27 @@ impl Layer {
     }
 
     fn unchanged(&self, level: u32, place: Place) -> Result<Branch> {
-        let canvas = self.kept(level, place).map(|path| read_tile(&path)).transpose()?;
-        Ok(Branch { canvas, is_own: self.is_own(level, place), ..Branch::default() })
+        let picture = self.kept(level, place).map(|path| self.read(&path)).transpose()?;
+        Ok(Branch { picture, is_own: self.is_own(level, place), ..Branch::default() })
     }
 
     /// Writes a tile just drawn, unless it looks like the one of the base map.
-    fn keep(&self, tile: Place, canvas: Option<Canvas>) -> Result<Branch> {
-        self.write(0, tile, canvas.as_ref())?;
-        let written = if canvas.is_some() { vec![tile] } else { Vec::new() };
+    fn keep(&self, tile: Place, picture: Option<Picture>) -> Result<Branch> {
+        self.write(0, tile, picture.as_ref())?;
+        let written = if picture.is_some() { vec![tile] } else { Vec::new() };
         if let Some(base) = &self.base_dir {
             let path = base.join(self.file(0, tile));
-            let shared = if path.exists() { Some(read_tile(&path)?) } else { None };
-            let is_alike = match (&canvas, &shared) {
-                (Some(_), Some(shared)) => look_alike(&read_tile(&self.path(0, tile))?, shared),
+            let shared = if path.exists() { Some(self.read(&path)?) } else { None };
+            let is_alike = match (&picture, &shared) {
+                (Some(_), Some(shared)) => look_alike(&read_tile(&self.path(0, tile))?, &shared.image),
                 (drawn, shared) => drawn.is_none() && shared.is_none(),
             };
             if is_alike {
                 self.write(0, tile, None)?;
-                return Ok(Branch { canvas: shared, is_own: false, written, alike: vec![tile] });
+                return Ok(Branch { picture: shared, is_own: false, written, alike: vec![tile] });
             }
         }
-        Ok(Branch { canvas, is_own: true, written, alike: Vec::new() })
+        Ok(Branch { picture, is_own: true, written, alike: Vec::new() })
     }
 
     /// Whether this layer holds the tile itself, rather than the one it lies over.
@@ -391,16 +397,24 @@ impl Layer {
             (has_level && branches.iter().all(|(_, branch)| !branch.is_own)).then(|| base.join(self.file(level, place)))
         };
         let shared = self.base_dir.as_ref().and_then(is_shared);
-        let canvas = match &shared {
-            Some(path) => if path.exists() { Some(read_tile(path)?) } else { None },
+        let picture = match &shared {
+            Some(path) => if path.exists() { Some(self.read(path)?) } else { None },
             None => {
-                let quarters: Vec<(Place, &Canvas)> =
-                    branches.iter().filter_map(|(place, branch)| Some((*place, branch.canvas.as_ref()?))).collect();
-                (!quarters.is_empty()).then(|| shrink_into_one(place, &quarters, self.sea_tile(level - 1)))
+                let quarters: Vec<(Place, &Picture)> =
+                    branches.iter().filter_map(|(place, branch)| Some((*place, branch.picture.as_ref()?))).collect();
+                (!quarters.is_empty()).then(|| {
+                    let images: Vec<(Place, &Canvas)> = quarters.iter().map(|(place, picture)| (*place, &picture.image)).collect();
+                    let seas: Vec<(Place, &Canvas)> =
+                        quarters.iter().filter_map(|(place, picture)| Some((*place, picture.sea.as_ref()?))).collect();
+                    Picture {
+                        image: shrink_into_one(place, &images, self.sea_tile(level - 1)),
+                        sea: self.sea_mask.then(|| shrink_into_one(place, &seas, Some(&sea::ALL_SEA))),
+                    }
+                })
             }
         };
-        self.write(level, place, canvas.as_ref().filter(|_| shared.is_none()))?;
-        let mut shrunk = Branch { canvas, is_own: shared.is_none(), ..Branch::default() };
+        self.write(level, place, picture.as_ref().filter(|_| shared.is_none()))?;
+        let mut shrunk = Branch { picture, is_own: shared.is_none(), ..Branch::default() };
         for (_, branch) in branches {
             shrunk.written.extend(branch.written);
             shrunk.alike.extend(branch.alike);
@@ -432,8 +446,11 @@ impl Layer {
                 if !wanted.contains(&tile) {
                     return Ok((tile, self.unchanged(0, tile)?));
                 }
-                let canvas = drawn.and_then(|drawn| cut_out(drawn, ((tile.0 - min.0) as usize, (tile.1 - min.1) as usize)));
-                Ok((tile, self.keep(tile, canvas)?))
+                let at = ((tile.0 - min.0) as usize, (tile.1 - min.1) as usize);
+                let picture = drawn.and_then(|drawn| {
+                    Some(Picture { image: cut_out(&drawn.image, at)?, sea: drawn.sea.as_ref().and_then(|sea| cut_out(sea, at)) })
+                });
+                Ok((tile, self.keep(tile, picture)?))
             })
             .collect::<Result<_>>()?;
         for above_level in 1..=PIECE_LEVEL {
@@ -491,13 +508,24 @@ impl Layer {
     }
 
     /// Writes a tile, or removes the one that was there when there is nothing to show.
-    fn write(&self, level: u32, place: Place, canvas: Option<&Canvas>) -> Result<()> {
+    fn write(&self, level: u32, place: Place, picture: Option<&Picture>) -> Result<()> {
         let path = self.path(level, place);
-        match canvas {
-            Some(canvas) => canvas.write(&path),
-            None if path.exists() => fs::remove_file(&path).with_context(|| format!("removing {}", path.display())),
-            None => Ok(()),
-        }
+        write_or_remove(&sea::mask_of(&path), picture.and_then(|picture| picture.sea.as_ref()))?;
+        write_or_remove(&path, picture.map(|picture| &picture.image))
+    }
+
+    /// The tile at `path`, of this map or the base one.
+    fn read(&self, path: &Path) -> Result<Picture> {
+        let sea = if self.sea_mask { Some(read_tile(&sea::mask_of(path))?) } else { None };
+        Ok(Picture { image: read_tile(path)?, sea })
+    }
+}
+
+fn write_or_remove(path: &Path, canvas: Option<&Canvas>) -> Result<()> {
+    match canvas {
+        Some(canvas) => canvas.write(path),
+        None if path.exists() => fs::remove_file(path).with_context(|| format!("removing {}", path.display())),
+        None => Ok(()),
     }
 }
 
@@ -513,7 +541,7 @@ pub fn extension(view: View) -> &'static str {
 #[derive(Default)]
 struct Branch {
     /// `None` when nothing shows.
-    canvas: Option<Canvas>,
+    picture: Option<Picture>,
     /// Not the tile of the base map.
     is_own: bool,
     /// The finest tiles drawn that show something.
@@ -572,14 +600,16 @@ struct Painter<'a> {
     grid: Option<&'a Grid>,
     textures: Option<&'a Textures>,
     sea: Option<OpenSea>,
+    sea_mask: bool,
 }
 
 impl Painter<'_> {
     /// The `columns` × `rows` tiles of level 0 from `(x, y)`, in one image.
-    fn draw(&self, (x, y): Place, (columns, rows): (usize, usize)) -> Option<Canvas> {
+    fn draw(&self, (x, y): Place, (columns, rows): (usize, usize)) -> Option<Picture> {
         let side = TILE_PIXELS as i64;
         if let Some(pieces) = &self.pieces {
-            return Some(pieces.draw((x * side, y * side), (columns * TILE_PIXELS, rows * TILE_PIXELS)));
+            let drawn = pieces.draw((x * side, y * side), (columns * TILE_PIXELS, rows * TILE_PIXELS));
+            return Some(Picture { sea: drawn.sea.filter(|_| self.sea_mask), ..drawn });
         }
         let (grid, View::Top) = (self.grid?, self.view) else { return None };
         let zoom = self.view.finest_zoom();
@@ -594,7 +624,7 @@ impl Painter<'_> {
         if let Some(open) = self.sea {
             open.under(&mut drawn);
         }
-        Some(drawn)
+        Some(Picture { image: drawn, sea: None })
     }
 }
 

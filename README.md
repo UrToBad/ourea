@@ -216,6 +216,7 @@ An iso image is about 4 times wider than the same area from above: keep areas sm
 | `--all-corners` | With `--tiles --view iso`: the views from all four corners |
 | `--fine` | With `--tiles --view iso`: draw blocks up to 64 pixels wide instead of 32, for a map about four times as heavy |
 | `--endless-sea` | With `--tiles`: carry the sea around an island on to the horizon |
+| `--sea-mask` | With `--endless-sea --view iso`: tell [where the sea is seen](docs/maps.md#in-another-program) next to each tile, for other programs |
 | `--widest-view <BLOCKS>` | With `--tiles`: how far the page zooms out, until `BLOCKS` × `BLOCKS` blocks fit the screen |
 | `--buildings <FILE or DIR>` | Lay [schematics over the world](docs/maps.md#adding-buildings-to-a-world), without changing it |
 | `--base-map <DIR>` | With `--tiles`: keep only the tiles that [differ from this map](docs/maps.md#many-maps-of-one-world) |
@@ -318,12 +319,12 @@ docker run --rm -v "/srv/minecraft/world:/world:ro" -v "/srv/client.jar:/game.ja
   ourea /world --jar /game.jar --view iso --radius 300 -o /out/island.png
 ```
 
-Each version is also published as an image, ready to use on a server: `ghcr.io/urtobad/ourea:0.3.0`.
+Each version is also published as an image, ready to use on a server: `ghcr.io/urtobad/ourea:0.4.0`.
 [A workflow](.github/workflows/docker.yml) builds it when a version tag is pushed:
 
 ```sh
-git tag v0.3.0
-git push origin v0.3.0
+git tag v0.4.0
+git push origin v0.4.0
 ```
 
 - It runs as user 1000, who must be allowed to read the world and write to the folder of the image or map. Otherwise,

@@ -1,6 +1,8 @@
 //! The sea around an island, which the map carries on past what was drawn: tiles all alike.
 
 use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 use super::geometry::{TILE_PIXELS, View};
 use super::layer::shrink_into_one;
@@ -82,6 +84,15 @@ pub fn tiles_by_level(finest: Canvas) -> Vec<Canvas> {
         tiles.push(above);
     }
     tiles
+}
+
+/// Where the sea is seen in a tile there is not: everywhere.
+pub static ALL_SEA: LazyLock<Canvas> =
+    LazyLock::new(|| Canvas { width: TILE_PIXELS, height: TILE_PIXELS, rgba: vec![255; TILE_PIXELS * TILE_PIXELS * 4] });
+
+/// The image telling where the sea is seen in the one at `tile`.
+pub fn mask_of(tile: &Path) -> PathBuf {
+    tile.with_extension("sea.png")
 }
 
 pub fn file(view: View) -> String {

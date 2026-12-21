@@ -377,6 +377,12 @@ pub struct Sea {
     pub biome: Biome,
 }
 
+/// A piece of an endless image, and where the sea is seen in it when it has one: from black, nowhere, to white.
+pub struct Picture {
+    pub image: Canvas,
+    pub sea: Option<Canvas>,
+}
+
 /// Pieces of an endless image, each drawn from the part of the world it shows.
 pub struct Pieces<'a> {
     scene: Scene<'a>,
@@ -409,10 +415,10 @@ impl<'a> Pieces<'a> {
     }
 
     /// The `width` × `height` pixels from `(left, top)`, see-through where there is nothing.
-    pub fn draw(&self, (left, top): (i64, i64), size: (usize, usize)) -> Canvas {
+    pub fn draw(&self, (left, top): (i64, i64), size: (usize, usize)) -> Picture {
         let zoom = self.zoom as f64;
         let screen_origin = [self.shift[0] + left as f64 / zoom, self.shift[1] + top as f64 / zoom];
-        trace_screen(&self.scene, self.zoom, screen_origin.map(|c| c as f32), size)
+        trace_picture(&self.scene, self.zoom, screen_origin.map(|c| c as f32), size)
     }
 
     /// A square of open sea. It looks the same wherever it is cut on multiples of `side`,
@@ -427,7 +433,7 @@ impl<'a> Pieces<'a> {
         let beside = (edge as f64 - self.shift[0]) * self.zoom as f64;
         let level = (self.scene.volume.y_max as f64 - self.shift[1]) * self.zoom as f64;
         let line = |place: f64| (place / side as f64).floor() as i64 * side as i64;
-        self.draw((line(beside) + step * side as i64, line(level)), (side, side))
+        self.draw((line(beside) + step * side as i64, line(level)), (side, side)).image
     }
 }
 
@@ -520,7 +526,11 @@ const SAMPLES_TELLING_COLOR_IN_MOTION: usize = 3;
 const SAME_COLOR: f32 = 0.012;
 
 /// The pixels of the screen from `screen_origin` (in blocks), `width` × `height`.
-fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, height): (usize, usize)) -> Canvas {
+fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], size: (usize, usize)) -> Canvas {
+    trace_picture(scene, zoom, screen_origin, size).image
+}
+
+fn trace_picture(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, height): (usize, usize)) -> Picture {
     // The same places in every pixel: what repeats in the world repeats in the image.
     let samples = SAMPLE_ORDER.map(|sample| {
         let (i, j) = (sample % SAMPLES_PER_SIDE, sample / SAMPLES_PER_SIDE);
@@ -542,6 +552,7 @@ fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, hei
     let trace_square = |Workspace { ways, hits, lights }: &mut Workspace, (left, top): (usize, usize)| {
         let (wide, high) = (side.min(width - left), side.min(height - top));
         let mut pixels = vec![0u8; wide * high * 4];
+        let mut seas = vec![0u8; if scene.sea.is_some() { wide * high } else { 0 }];
         let scouted = scouts.as_ref().map(|scouts| {
             let side = scouts.side;
             let at = |i: usize| [left + i % wide.div_ceil(side) * side, top + i / wide.div_ceil(side) * side];
@@ -561,6 +572,7 @@ fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, hei
             let Some(start) = start else { continue };
             let mut sum = [0.0f32; 3];
             let mut coverage = 0.0;
+            let mut sea_seen = 0.0;
             let mut taken = 0;
             let (mut darkest, mut lightest) = ([f32::INFINITY; 3], [0.0f32; 3]);
             lights.in_pixel.clear();
@@ -577,9 +589,9 @@ fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, hei
                 let ray = lens.ray(screen);
                 let open_sea = scene.open_sea_on(&ray);
                 let is_before_sea = |passage: &Passage| open_sea.is_none_or(|t| ray.within(passage).0 < t);
-                let (mut light, mut alpha) = match ways {
+                let (mut light, mut alpha, water) = match ways {
                     Some(ways) => match ways.through(scene, screen) {
-                        [] => ([0.0; 3], 0.0),
+                        [] => ([0.0; 3], 0.0, None),
                         way => scene.trace_view(&ray, way.iter().copied().take_while(is_before_sea), *sun, hits, lights),
                     },
                     None => scene.trace_view(&ray, Way::of_view(scene, &ray, start).take_while(is_before_sea), *sun, hits, lights),
@@ -587,6 +599,9 @@ fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, hei
                 if let Some(sea) = scene.sea.filter(|_| alpha < 1.0) {
                     let behind = scene.sea_light(sea, &ray, open_sea, *sun, lights);
                     light = std::array::from_fn(|k| light[k] + behind[k] * (1.0 - alpha));
+                    if water.is_none() {
+                        sea_seen += 1.0 - alpha;
+                    }
                     alpha = 1.0;
                 }
                 let shown = if alpha > 0.0 {
@@ -596,6 +611,7 @@ fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, hei
                 };
                 sum = add(sum, shown);
                 coverage += alpha;
+                sea_seen += water.unwrap_or(0.0);
                 darkest = std::array::from_fn(|k| darkest[k].min(shown[k]));
                 lightest = std::array::from_fn(|k| lightest[k].max(shown[k]));
             }
@@ -605,20 +621,30 @@ fn trace_screen(scene: &Scene, zoom: usize, screen_origin: [f32; 2], (width, hei
                 let alpha = (coverage / taken as f32 * 255.0).round() as u8;
                 pixel.copy_from_slice(&[color[0], color[1], color[2], alpha]);
             }
+            if let Some(sea) = seas.get_mut(i) {
+                *sea = (sea_seen / taken as f32 * 255.0).round() as u8;
+            }
         }
-        pixels
+        (pixels, seas)
     };
-    let drawn: Vec<Vec<u8>> =
+    let drawn: Vec<(Vec<u8>, Vec<u8>)> =
         squares.par_iter().map_init(|| Workspace::new(scene), |space, &square| trace_square(space, square)).collect();
 
     let mut rgba = vec![0u8; width * height * 4];
-    for (&(left, top), pixels) in squares.iter().zip(&drawn) {
+    let mut sea = scene.sea.map(|_| Canvas { width, height, rgba: vec![255u8; width * height * 4] });
+    for (&(left, top), (pixels, seas)) in squares.iter().zip(&drawn) {
         let wide = side.min(width - left);
         for (y, line) in pixels.chunks(wide * 4).enumerate() {
             rgba[((top + y) * width + left) * 4..][..line.len()].copy_from_slice(line);
         }
+        if let Some(sea) = &mut sea {
+            for (y, line) in seas.chunks(wide).enumerate() {
+                let out = &mut sea.rgba[((top + y) * width + left) * 4..][..wide * 4];
+                out.chunks_mut(4).zip(line).for_each(|(pixel, &seen)| pixel[..3].fill(seen));
+            }
+        }
     }
-    Canvas { width, height, rgba }
+    Picture { image: Canvas { width, height, rgba }, sea }
 }
 
 /// A block on the way of a ray. Air is left out, except on the way out of water; deep water too.
@@ -1224,7 +1250,8 @@ impl<'a> Scene<'a> {
     }
 
     /// Light reaching the eye along `ray`, which goes through the blocks of `way`, and how much
-    /// of it comes from the scene rather than the background.
+    /// of it comes from the scene rather than the background. Then, if the ray meets water, how much
+    /// is seen there of the sea: nothing when that water is not at its level.
     fn trace_view(
         &self,
         ray: &Ray,
@@ -1232,9 +1259,10 @@ impl<'a> Scene<'a> {
         sun: [f32; 3],
         hits: &mut Vec<Hit>,
         lights: &mut Lights,
-    ) -> ([f32; 3], f32) {
+    ) -> ([f32; 3], f32, Option<f32>) {
         let mut light = [0.0f32; 3];
         let mut through = [1.0f32; 3];
+        let mut sea_seen: Option<f32> = None;
         let mut haze_height: Option<f32> = None;
         // Where the ray went underwater, while it is.
         let mut underwater_since: Option<f32> = None;
@@ -1283,6 +1311,8 @@ impl<'a> Scene<'a> {
                     let t_level = (level - ray.origin[1]) / ray.direction[1];
                     let t_wet = t_in.max(t_level);
                     if underwater_since.is_none() && t_wet < t_out {
+                        let is_sea = self.sea.is_some_and(|sea| sea.level == cell[1]);
+                        sea_seen.get_or_insert(if is_sea { (through[0] + through[1] + through[2]) / 3.0 } else { 0.0 });
                         let normal = if t_level > t_in { [0.0, 1.0, 0.0] } else { ray.entry_normal(&passage) };
                         let point = ray.at(t_wet);
                         let tint = self.biome_tints[self.biome_at(cell).index()][2];
@@ -1341,7 +1371,7 @@ impl<'a> Scene<'a> {
         if let Some(height) = haze_height {
             light = self.hazed(light, alpha, height);
         }
-        (light, alpha)
+        (light, alpha, sea_seen)
     }
 
     /// `light` from a point at `height`, once through the air.
@@ -2429,6 +2459,27 @@ mod tests {
                 assert!(furthest <= Some(4), "{view:?} {time:?}: {furthest:?} apart");
             }
         }
+    }
+
+    #[test]
+    fn the_sea_is_told_from_what_hides_it() {
+        let (water, stone) = (crate::palette::lookup("minecraft:water"), crate::palette::lookup("minecraft:stone"));
+        let seen = |block, sea_level: i32| {
+            let volume = Volume::of_columns(24, 24, &[Some(40i16); 24 * 24], block);
+            let mut scene = Scene::new(&volume, None, (0, 0), 4, ViewFrom::SouthEast, Vec::new(), TimeOfDay::Noon);
+            assert!(trace_picture(&scene, 4, [0.0; 2], (8, 8)).sea.is_none());
+            scene.sea = Some(Sea { level: sea_level, biome: Biome::default() });
+            let sea = trace_picture(&scene, 4, [-80.0, -40.0], (640, 480)).sea.unwrap();
+            let count = |level: u8| sea.rgba.chunks(4).filter(|pixel| pixel[0] == level).count();
+            (count(0), count(255))
+        };
+        let all = 640 * 480;
+        assert_eq!(seen(water, 40), (0, all));
+        let (hidden, shown) = seen(stone, 40);
+        assert!(hidden > 0 && shown > 0 && hidden + shown > all * 9 / 10);
+        // A lake above the sea.
+        let (lake, around) = seen(water, 20);
+        assert!(lake > 0 && around > 0);
     }
 
     #[test]

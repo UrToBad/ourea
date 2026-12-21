@@ -37,6 +37,13 @@ struct Pixels {
 }
 
 impl Pixels {
+    /// A single channel for images in shades of grey.
+    fn of_grey(rgba: &[u8], width: usize) -> Option<Pixels> {
+        let is_grey = |pixel: &[u8]| pixel[0] == pixel[1] && pixel[1] == pixel[2] && pixel[3] == 255;
+        let bytes = || rgba.par_chunks(4).map(|pixel| pixel[0]).collect();
+        rgba.par_chunks(4).all(is_grey).then(|| Pixels { bytes: bytes(), channels: 1, width })
+    }
+
     /// Images without transparency leave out their alpha.
     fn of_rgba(rgba: &[u8], width: usize) -> Pixels {
         if rgba.par_chunks(4).any(|pixel| pixel[3] != 255) {
@@ -192,13 +199,17 @@ fn write_chunk(out: &mut impl Write, kind: &[u8; 4], parts: &[&[u8]]) -> Result<
 
 fn write_header(out: &mut impl Write, (width, height): (usize, usize), channels: usize) -> Result<()> {
     out.write_all(b"\x89PNG\r\n\x1a\n")?;
-    let color_type = if channels == 4 { 6 } else { 2 };
+    let color_type = match channels {
+        1 => 0,
+        3 => 2,
+        _ => 6,
+    };
     let size = [u32::try_from(width)?.to_be_bytes(), u32::try_from(height)?.to_be_bytes()].concat();
     write_chunk(out, b"IHDR", &[&size, &[8, color_type, 0, 0, 0]])
 }
 
 pub fn write(out: &mut impl Write, rgba: &[u8], (width, height): (usize, usize)) -> Result<()> {
-    let pixels = Pixels::of_rgba(rgba, width);
+    let pixels = Pixels::of_grey(rgba, width).unwrap_or_else(|| Pixels::of_rgba(rgba, width));
     write_header(out, (width, height), pixels.channels)?;
     write_chunk(out, b"IDAT", &[&pixels.compressed()?])?;
     write_chunk(out, b"IEND", &[])?;

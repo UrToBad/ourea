@@ -3,7 +3,8 @@
 //! The map's folder holds:
 //! - `index.html`, the page ([`page`]);
 //! - `tiles/<layer>/<level>/<x>_<y>.png` (or `.jpg`): each run adds or updates the layers asked
-//!   for, and the page lets one go from a layer to another;
+//!   for, and the page lets one go from a layer to another. With `<x>_<y>.sea.png` next to them
+//!   when asked for: where the sea is seen;
 //! - `data/`: what the page loads besides tiles: the sought blocks, the ground's height, and what
 //!   it needs to follow the changes of the map while it is open;
 //! - `state/`: what the map was drawn from. The next run only draws what changed.
@@ -72,6 +73,8 @@ pub struct Map<'a> {
     pub player_heads: Option<&'a str>,
     /// Carries the sea around the world on to the horizon.
     pub endless_sea: bool,
+    /// Tells next to each iso tile where the sea is seen. Needs `endless_sea`.
+    pub sea_mask: bool,
     /// The farthest the page zooms out: until a square of this many blocks fits the screen.
     pub widest_view: Option<u32>,
     /// The folder of a map of the same world: only the tiles that differ from its own are
@@ -127,7 +130,7 @@ impl Map<'_> {
         for &view in &self.views {
             let id = format!("{}{}{heights}", dimension_prefix(self.dimension), view_id(view));
             let description = page::describe(self, view, (&scan_id, scan.extent()), options, sea);
-            let settings = Settings { key: &key, description, sea };
+            let settings = Settings { key: &key, description, sea, sea_mask: self.has_sea_mask(view) };
             let tiles_dir = dir.join("tiles").join(&id);
             let state_name = format!("{id}.layer");
             let base = self.base.map(|base| Base {
@@ -180,6 +183,10 @@ impl Map<'_> {
             layers: shown,
             stats,
         })
+    }
+
+    fn has_sea_mask(&self, view: View) -> bool {
+        self.sea_mask && self.endless_sea && matches!(view, View::Iso { .. })
     }
 
     /// `None` when there is nothing to draw.

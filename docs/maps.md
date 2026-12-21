@@ -82,6 +82,21 @@ Show the map in an `<iframe>`, and suit it to the page with its address:
 | `accent=RRGGBB` | Colour of the pins, and of what is chosen |
 | `lang=en`, `lang=fr` | Language, instead of the browser's |
 
+## In another program
+
+A game, an app or a page of yours can show the tiles itself, from the map's folder or its address:
+
+- `data/version.js` holds the version of the map, `onVersion("…")`: read it now and then, and `data/map.js` again when it
+  changed.
+- `data/map.js` tells the layers, `onMap({…})`: their tiles, in `tiles/<layer>/<level>/<x>_<y>.jpg`, each level half as
+  sharp as the one before. A block at `x, y, z` is at `x·axes[0] + y·axes[1] + z·axes[2]`, times `finestZoom` for its
+  pixel at level 0. Over a base map, `own` has the tiles that differ, and the others are in the folder `base`.
+- With `--endless-sea`, `sea.jpg` stands for the tiles there are not.
+
+With `--sea-mask` too, `<x>_<y>.sea.png` next to each tile tells where the sea is seen in it: white, or black where
+something hides it, with shades of grey in between. Use it to draw a sea of your own. The water of rivers and lakes above
+the sea is left black.
+
 ## Live players
 
 `--live-players` shows who is online, where they are and which way they look, every second. Click a player to
