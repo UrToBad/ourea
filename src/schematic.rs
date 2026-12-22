@@ -46,6 +46,8 @@ pub struct Schematic {
     blocks: Vec<u32>,
     /// What signs, banners and others keep, by place.
     data: HashMap<[usize; 3], Tag>,
+    /// Those that show, their `Pos` from the lowest corner.
+    entities: Vec<Tag>,
 }
 
 /// A file whose extension is one of a schematic's.
@@ -115,6 +117,12 @@ impl Schematic {
         &self.data
     }
 
+    /// The entities that show, as the game writes them, but for their `Pos` from the lowest corner.
+    /// Those that hang have a `block_pos` from there too, or none.
+    pub fn entities(&self) -> &[Tag] {
+        &self.entities
+    }
+
     /// The chunks holding blocks, by position.
     pub fn chunks(&self, textures: Option<&Textures>) -> Vec<((i32, i32), Chunk)> {
         let [size_x, size_y, size_z] = self.size;
@@ -133,7 +141,7 @@ impl Schematic {
                     Loaded::Ready(mut chunk) => {
                         let place = (chunk_x as i32, chunk_z as i32);
                         if let Some(textures) = textures {
-                            decor::decorate(&mut chunk, &data, &[], place, textures);
+                            decor::decorate(&mut chunk, &data, &self.entities, place, textures);
                         }
                         Some((place, chunk))
                     }
@@ -163,6 +171,7 @@ pub(crate) struct Builder {
     index_of: HashMap<BlockState, u32>,
     blocks: Vec<u32>,
     data: HashMap<[usize; 3], Tag>,
+    entities: Vec<Tag>,
 }
 
 impl Builder {
@@ -176,6 +185,7 @@ impl Builder {
             index_of: HashMap::new(),
             blocks: vec![0; size[0] * size[1] * size[2]],
             data: HashMap::new(),
+            entities: Vec::new(),
         })
     }
 
@@ -208,8 +218,22 @@ impl Builder {
         }
     }
 
+    /// Adds an entity standing at `position`, or hanging in `block`, if it shows.
+    pub fn add_entity(&mut self, mut entity: HashMap<String, Tag>, position: [f64; 3], block: Option<[i32; 3]>) {
+        // Its own places are those of the world it comes from.
+        ["TileX", "TileY", "TileZ", "block_pos"].iter().for_each(|key| drop(entity.remove(*key)));
+        entity.insert("Pos".to_owned(), Tag::List(position.map(Tag::Double).to_vec()));
+        if let Some(block) = block {
+            entity.insert("block_pos".to_owned(), Tag::IntArray(block.to_vec()));
+        }
+        let entity = Tag::Compound(entity);
+        if decor::DRAWN_ENTITIES.contains(&decor::entity_id(&entity).as_str()) {
+            self.entities.push(entity);
+        }
+    }
+
     pub fn finish(self) -> Schematic {
-        Schematic { size: self.size, states: self.states, blocks: self.blocks, data: self.data }
+        Schematic { size: self.size, states: self.states, blocks: self.blocks, data: self.data, entities: self.entities }
     }
 }
 
@@ -237,6 +261,12 @@ fn from_litematic(regions: &Tag) -> Result<Schematic> {
         for entity in region.get("TileEntities").and_then(Tag::as_list).unwrap_or_default() {
             let Some(place) = place_of(entity) else { continue };
             builder.keep(std::array::from_fn(|k| corner[k] - low[k] + place[k]), entity.clone());
+        }
+        // Theirs is from the corner where the selection began.
+        let origin = vector(region.get("Position"))?;
+        for entity in region.get("Entities").and_then(Tag::as_list).unwrap_or_default() {
+            let (Tag::Compound(data), Some(position)) = (entity, decor::entity_position(entity)) else { continue };
+            builder.add_entity(data.clone(), std::array::from_fn(|k| position[k] + (origin[k] - low[k]) as f64), None);
         }
         let palette = region.get("BlockStatePalette").and_then(Tag::as_list).context("missing BlockStatePalette")?;
         let states: Vec<u32> = palette.iter().map(|entry| builder.state(state_of_compound(entry))).collect();
@@ -283,6 +313,20 @@ fn from_sponge(schematic: &Tag) -> Result<Schematic> {
             data.insert("id".to_owned(), id.clone());
         }
         builder.keep([x as i64, y as i64, z as i64], data);
+    }
+    // Some writers of version 2 leave them where they were in their world.
+    let offset = schematic.get("Offset").and_then(Tag::as_int_array).and_then(|offset| <[i32; 3]>::try_from(offset).ok());
+    let size = builder.size;
+    let is_inside = |position: &[f64; 3]| (0..3).all(|k| (-2.0..=size[k] as f64 + 2.0).contains(&position[k]));
+    for entity in schematic.get("Entities").and_then(Tag::as_list).unwrap_or_default() {
+        let Some(position) = decor::entity_position(entity) else { continue };
+        let from_offset = offset.map(|offset| std::array::from_fn(|k| position[k] - offset[k] as f64));
+        let Some(position) = [Some(position), from_offset].into_iter().flatten().find(is_inside) else { continue };
+        let Tag::Compound(mut data) = entity.get("Data").unwrap_or(entity).clone() else { continue };
+        if let Some(id) = entity.get("Id") {
+            data.insert("id".to_owned(), id.clone());
+        }
+        builder.add_entity(data, position, None);
     }
     Ok(builder.finish())
 }
@@ -335,6 +379,12 @@ fn from_structure(root: &Tag) -> Result<Schematic> {
             builder.keep(position, data.clone());
         }
     }
+    for entity in root.get("entities").and_then(Tag::as_list).unwrap_or_default() {
+        let position = entity.get("pos").and_then(Tag::as_list).map(|list| list.iter().filter_map(Tag::as_f64).collect::<Vec<_>>());
+        let Some(Ok(position)) = position.map(<[f64; 3]>::try_from) else { continue };
+        let Some(Tag::Compound(data)) = entity.get("nbt") else { continue };
+        builder.add_entity(data.clone(), position, None);
+    }
     Ok(builder.finish())
 }
 
@@ -344,7 +394,7 @@ fn place_of(entity: &Tag) -> Option<[i64; 3]> {
 }
 
 /// A palette entry: `Name`, and `Properties` holding strings, or just the name.
-fn state_of_compound(entry: &Tag) -> BlockState {
+pub(crate) fn state_of_compound(entry: &Tag) -> BlockState {
     let name = crate::chunk::block_name(entry).unwrap_or(AIR_NAMES[0]).to_owned();
     let properties = match crate::chunk::block_properties(entry) {
         Some(Tag::Compound(map)) => {
@@ -505,6 +555,56 @@ mod tests {
         assert_eq!(name_at(&schematic, [0, 0, 0]), "minecraft:oak_log");
         assert_eq!(schematic.states[1].properties, vec![("axis".into(), "x".into())]);
         assert_eq!(schematic.block_count(), 1);
+    }
+
+    #[test]
+    fn entities_that_show_are_kept_from_the_lowest_corner() {
+        let doubles = |values: [f64; 3]| Tag::List(values.map(Tag::Double).to_vec());
+        let id = || ("id", string("minecraft:armor_stand"));
+        let position = |schematic: &Schematic| schematic.entities().iter().map(|entity| decor::entity_position(entity).unwrap()).collect::<Vec<_>>();
+        let stone = || Tag::List(vec![compound(vec![("Name", string("minecraft:stone"))])]);
+
+        let structure = compound(vec![
+            ("size", ints([2, 1, 1])),
+            ("palette", stone()),
+            ("blocks", Tag::List(vec![])),
+            (
+                "entities",
+                Tag::List(vec![
+                    compound(vec![("pos", doubles([1.5, 0.0, 0.5])), ("nbt", compound(vec![id(), ("Pos", doubles([900.5, 64.0, 7.5]))]))]),
+                    compound(vec![("pos", doubles([0.5, 0.0, 0.5])), ("nbt", compound(vec![("id", string("minecraft:cow"))]))]),
+                ]),
+            ),
+        ]);
+        assert_eq!(position(&Schematic::from_nbt(&structure).unwrap()), [[1.5, 0.0, 0.5]]);
+
+        let sponge = |at: [f64; 3]| {
+            let entity = compound(vec![("Id", string("minecraft:armor_stand")), ("Pos", doubles(at))]);
+            compound(vec![
+                ("Width", Tag::Short(2)),
+                ("Height", Tag::Short(1)),
+                ("Length", Tag::Short(1)),
+                ("Offset", Tag::IntArray(vec![100, 64, -8])),
+                ("Palette", compound(vec![("minecraft:stone", Tag::Int(0))])),
+                ("BlockData", Tag::ByteArray(vec![0, 0])),
+                ("Entities", Tag::List(vec![entity])),
+            ])
+        };
+        for at in [[1.5, 0.0, 0.5], [101.5, 64.0, -7.5]] {
+            assert_eq!(position(&Schematic::from_nbt(&sponge(at)).unwrap()), [[1.5, 0.0, 0.5]]);
+        }
+
+        // Selected from x = 10 back to x = 8.
+        let place = |x: i32| compound(vec![("x", Tag::Int(x)), ("y", Tag::Int(0)), ("z", Tag::Int(0))]);
+        let size = compound(vec![("x", Tag::Int(-3)), ("y", Tag::Int(1)), ("z", Tag::Int(1))]);
+        let region = compound(vec![
+            ("Position", place(10)),
+            ("Size", size),
+            ("BlockStatePalette", stone()),
+            ("Entities", Tag::List(vec![compound(vec![id(), ("Pos", doubles([-0.5, 0.0, 0.5]))])])),
+        ]);
+        let litematic = compound(vec![("Regions", compound(vec![("house", region)]))]);
+        assert_eq!(position(&Schematic::from_nbt(&litematic).unwrap()), [[1.5, 0.0, 0.5]]);
     }
 
     #[test]

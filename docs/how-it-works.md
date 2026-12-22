@@ -24,10 +24,13 @@ From region files to ray traced pixels.
    each face has a texture and says whether it takes the biome tint. A flower is two planes turned 45°,
    a lily pad a box with no thickness. Biome tints ([`biome.rs`](../src/biome.rs)) are read from the
    jar's colour maps at each biome's temperature and rainfall, the biomes from the chunks (one per
-   column before 1.15, then one per 4 × 4 × 4 cell). Signs, banners, chests, beds, heads, armour
-   stands and paintings have no model in most versions ([`decor.rs`](../src/decor.rs)): they are built
-   from the boxes of the game's entity models ([`entity_model.rs`](../src/entity_model.rs)), which wrap
-   the jar's entity textures, and laid over the chunk's blocks. Banners are painted layer by layer,
+   column before 1.15, then one per 4 × 4 × 4 cell). Signs, banners, chests, beds, heads,
+   decorated pots, shulker boxes, conduits, bells, copper golem statues, cushions and paintings have no
+   model in most versions ([`decor.rs`](../src/decor.rs)): they are built from the boxes of the game's
+   entity models ([`entity_model.rs`](../src/entity_model.rs)), which wrap the jar's entity textures, and
+   laid over the chunk's blocks. So are armour stands, with their pose and what they wear
+   ([`armor_stand.rs`](../src/armor_stand.rs)), and block displays, whatever their size and angle
+   ([`transform.rs`](../src/transform.rs)). Banners are painted layer by layer,
    and signs written with the jar's font ([`sign_text.rs`](../src/sign_text.rs)).
 6. **Columns** ([`render.rs`](../src/render.rs)): each column is followed down through water to its
    first opaque block, keeping its colour and height and those of the blocks just below.

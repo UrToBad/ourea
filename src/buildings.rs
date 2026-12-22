@@ -24,6 +24,7 @@ use anyhow::{Context, Result, bail, ensure};
 use rayon::prelude::*;
 
 use crate::chunk::{BlockState, Chunk, Loaded};
+use crate::decor;
 use crate::json::{self, Value};
 use crate::nbt::Tag;
 use crate::region::Region;
@@ -34,6 +35,8 @@ use crate::world::RegionFile;
 const AIR: usize = 0;
 /// Boxes of `from` and `to` larger than this are mistakes.
 const MAX_BOX: i64 = 1 << 24;
+/// How far entities may show from where they are, in blocks: half the largest painting.
+const ENTITY_REACH: f64 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mirror {
@@ -100,6 +103,8 @@ struct Changes {
     blocks: Vec<((usize, i32, usize), usize)>,
     /// The block entities of these blocks.
     data: Vec<Tag>,
+    /// The entities that reach into the chunk.
+    entities: Vec<Tag>,
 }
 
 impl Buildings {
@@ -182,6 +187,11 @@ impl Buildings {
             _ => root_map,
         };
         let key = if level.contains_key("TileEntities") { "TileEntities" } else { "block_entities" };
+        if !changes.entities.is_empty()
+            && let Tag::List(entities) = level.entry("Entities".to_owned()).or_insert_with(|| Tag::List(Vec::new()))
+        {
+            entities.extend(changes.entities.iter().cloned());
+        }
         let Tag::List(entities) = level.entry(key.to_owned()).or_insert_with(|| Tag::List(Vec::new())) else {
             return Some((chunk, root));
         };
@@ -303,13 +313,14 @@ struct Site {
     states: Vec<BlockState>,
     index_of: HashMap<BlockState, usize>,
     cells: HashMap<[i32; 3], Cell>,
+    entities: Vec<([f64; 3], Tag)>,
     named: Vec<Named>,
 }
 
 impl Default for Site {
     fn default() -> Site {
         let air = BlockState { name: "minecraft:air".to_owned(), properties: Vec::new() };
-        Site { states: vec![air.clone()], index_of: HashMap::from([(air, AIR)]), cells: HashMap::new(), named: Vec::new() }
+        Site { states: vec![air.clone()], index_of: HashMap::from([(air, AIR)]), cells: HashMap::new(), entities: Vec::new(), named: Vec::new() }
     }
 }
 
@@ -348,6 +359,9 @@ impl Site {
             placed.sort_by_key(|(at, cell)| if cell.state == AIR { (1, -at[1], at[0], at[2]) } else { (0, at[1], at[0], at[2]) });
             let done = (placed.len() as f64 * progress.max(0.0)) as usize;
             placed.truncate(done.min(placed.len().saturating_sub(1)));
+        } else {
+            // They only come once the building is done.
+            self.entities.extend(schematic.entities().iter().filter_map(|entity| turned_entity(entity, size, placement)));
         }
         self.cells.extend(placed);
         blocks
@@ -358,9 +372,19 @@ impl Site {
         for (at, cell) in self.cells {
             by_chunk.entry((at[0] >> 4, at[2] >> 4)).or_default().push((at, cell));
         }
+        let mut entities_of: HashMap<(i32, i32), Vec<Tag>> = HashMap::new();
+        for (position, entity) in self.entities {
+            let reached = |k: usize| [-ENTITY_REACH, ENTITY_REACH].map(|side| (position[k] + side).floor() as i32 >> 4);
+            let ([x0, x1], [z0, z1]) = (reached(0), reached(2));
+            for place in (x0..=x1).flat_map(|x| (z0..=z1).map(move |z| (x, z))) {
+                by_chunk.entry(place).or_default();
+                entities_of.entry(place).or_default().push(entity.clone());
+            }
+        }
         let chunks = by_chunk
             .into_iter()
             .map(|(place, mut cells)| {
+                let entities = entities_of.remove(&place).unwrap_or_default();
                 cells.sort_by_key(|([x, y, z], _)| (*y, *z, *x));
                 let mut hash = Hash::default();
                 for (at, cell) in &cells {
@@ -370,11 +394,13 @@ impl Site {
                     properties.iter().for_each(|(key, value)| (hash.text(key), hash.text(value)).1);
                     cell.data.iter().for_each(|data| hash.tag(data));
                 }
+                entities.iter().for_each(|entity| hash.tag(entity));
                 let local = |[x, y, z]: [i32; 3]| ((x & 15) as usize, y, (z & 15) as usize);
                 let changes = Changes {
                     stamp: hash.0 as i64,
                     blocks: cells.iter().map(|(at, cell)| (local(*at), cell.state)).collect(),
                     data: cells.iter().filter_map(|(at, cell)| Some(block_entity(cell.data.as_ref()?, *at))).collect(),
+                    entities,
                 };
                 (place, changes)
             })
@@ -434,6 +460,55 @@ fn turned_place([x, z]: [i32; 2], [size_x, size_z]: [i32; 2], mirror: Option<Mir
         2 => [size_x - 1 - x, size_z - 1 - z],
         _ => [z, size_x - 1 - x],
     }
+}
+
+/// An entity of a schematic of `size` and its position, once in the world.
+fn turned_entity(entity: &Tag, [size_x, _, size_z]: [i32; 3], placement: &Placement) -> Option<([f64; 3], Tag)> {
+    let Placement { corner, mirror, turns, .. } = *placement;
+    let [x, y, z] = decor::entity_position(entity)?;
+    let (width, depth) = (size_x as f64, size_z as f64);
+    let (x, z) = match mirror {
+        None => (x, z),
+        Some(Mirror::X) => (width - x, z),
+        Some(Mirror::Z) => (x, depth - z),
+    };
+    let (x, z) = match turns % 4 {
+        0 => (x, z),
+        1 => (depth - z, x),
+        2 => (width - x, depth - z),
+        _ => (z, width - x),
+    };
+    let position = [corner[0] as f64 + x, corner[1] as f64 + y, corner[2] as f64 + z];
+
+    let Tag::Compound(mut turned) = entity.clone() else { return None };
+    turned.insert("Pos".to_owned(), Tag::List(position.map(Tag::Double).to_vec()));
+    if let Some(&[x, y, z]) = entity.get("block_pos").and_then(Tag::as_int_array) {
+        let [x, z] = turned_place([x, z], [size_x, size_z], mirror, turns);
+        turned.insert("block_pos".to_owned(), Tag::IntArray(vec![corner[0] + x, corner[1] + y, corner[2] + z]));
+    }
+    if let Some([yaw, pitch]) = entity.get("Rotation").and_then(Tag::as_list) {
+        let yaw = yaw.as_f64().unwrap_or(0.0) as f32;
+        let mirrored = match mirror {
+            None => yaw,
+            Some(Mirror::X) => -yaw,
+            Some(Mirror::Z) => 180.0 - yaw,
+        };
+        turned.insert("Rotation".to_owned(), Tag::List(vec![Tag::Float(mirrored + 90.0 * turns as f32), pitch.clone()]));
+    }
+    // The side it faces, as the game numbers them for paintings and for frames.
+    let sides: &[&str] = match decor::entity_id(entity).as_str() {
+        "painting" => &["south", "west", "north", "east"],
+        "item_frame" | "glow_item_frame" => &["down", "up", "north", "south", "west", "east"],
+        _ => &[],
+    };
+    for key in ["facing", "Facing"] {
+        let side = entity.get(key).and_then(Tag::as_i64).and_then(|side| sides.get(side as usize));
+        let side = side.and_then(|side| turned_direction(side, mirror, turns));
+        if let Some(side) = side.and_then(|side| sides.iter().position(|name| *name == side)) {
+            turned.insert(key.to_owned(), Tag::Byte(side as i8));
+        }
+    }
+    Some((position, Tag::Compound(turned)))
 }
 
 /// Clockwise seen from above.
@@ -677,6 +752,51 @@ mod tests {
             site.named.push(Named { name: "Hut".into(), blocks });
             assert_eq!(site.finish().labels(&[]), vec![Label { name: "Hut".into(), at: [101.5, 65.5, -48.5] }]);
         }
+    }
+
+    #[test]
+    fn entities_turn_with_their_building() {
+        let entity = |id: &str, [x, y, z]: [f64; 3], more: Vec<(&str, Tag)>| {
+            let mut data = HashMap::from([("id".to_owned(), Tag::String(id.to_owned()))]);
+            data.extend(more.into_iter().map(|(key, tag)| (key.to_owned(), tag)));
+            (data, [x, y, z])
+        };
+        let mut builder = Builder::new([4, 2, 2]).unwrap();
+        let rotation = |yaw: f32| ("Rotation", Tag::List(vec![Tag::Float(yaw), Tag::Float(0.0)]));
+        let (stand, at) = entity("minecraft:armor_stand", [0.25, 1.0, 0.5], vec![rotation(0.0)]);
+        builder.add_entity(stand, at, None);
+        let (frame, at) = entity("minecraft:item_frame", [3.5, 1.5, 0.5], vec![("Facing", Tag::Byte(2))]);
+        builder.add_entity(frame, at, Some([3, 1, 0]));
+        let schematic = builder.finish();
+        let placed = |mirror, turns, progress| {
+            let mut site = Site::default();
+            site.place(&schematic, &Placement { corner: [10, 64, -20], mirror, turns, progress, ..Placement::default() });
+            site.entities
+        };
+
+        let [(stand_at, stand), (_, frame)] = &placed(None, 1, None)[..] else { panic!("two entities") };
+        assert_eq!(*stand_at, [11.5, 65.0, -19.75]);
+        assert_eq!(stand.get("Rotation").unwrap().as_list().unwrap()[0], Tag::Float(90.0));
+        assert_eq!(frame.get("block_pos").and_then(Tag::as_int_array), Some(&[11, 65, -17][..]));
+        assert_eq!(frame.get("Facing"), Some(&Tag::Byte(5)), "from north to east");
+        let [(stand_at, stand), (_, frame)] = &placed(Some(Mirror::Z), 0, None)[..] else { panic!("two entities") };
+        assert_eq!(*stand_at, [10.25, 65.0, -18.5]);
+        assert_eq!(stand.get("Rotation").unwrap().as_list().unwrap()[0], Tag::Float(180.0));
+        assert_eq!(frame.get("Facing"), Some(&Tag::Byte(3)));
+        assert!(placed(None, 0, Some(0.5)).is_empty(), "not before the building is done");
+
+        // From x = 15, a stand also shows in the next chunk; moving it changes both.
+        let site = |x: i32| {
+            let mut site = Site::default();
+            site.place(&schematic, &Placement { corner: [x, 64, 5], ..Placement::default() });
+            site.finish()
+        };
+        let buildings = site(15);
+        assert_eq!(buildings.chunks[&(0, 0)].entities.len(), 1);
+        assert_eq!(buildings.chunks[&(1, 0)].entities.len(), 2);
+        assert_ne!(buildings.stamp((1, 0)), site(16).stamp((1, 0)));
+        let (_, root) = buildings.add_to((1, 0), None, None).unwrap();
+        assert_eq!(root.get("Entities").and_then(Tag::as_list).map(<[Tag]>::len), Some(2));
     }
 
     #[test]

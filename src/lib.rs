@@ -1,7 +1,7 @@
 //! Reads Minecraft Java Edition worlds and renders them.
 //!
 //! - reading: [`region`] → [`nbt`] → [`chunk`], with [`legacy`] for pre-1.13 ids and
-//!   [`decor`] for the signs, banners, paintings and item frames the game draws with code;
+//!   [`decor`] for the signs, banners, pots, armour stands, displays and paintings the game draws with code;
 //! - colours: [`palette`], [`biome`] tints, and the game's own textures with [`textures`] (read from its jar
 //!   with [`zip`] and [`json`]);
 //! - images: [`render`] (top-down), [`volume`] and [`iso`] (isometric), [`tiles`] (a zoomable map, kept up to date by
@@ -11,6 +11,7 @@
 //!   [`buildings`];
 //! - 3D viewer: [`viewer`], behind the `viewer` feature (on by default).
 
+mod armor_stand;
 pub mod biome;
 mod block_light;
 pub mod buildings;
@@ -36,8 +37,10 @@ pub mod render;
 pub mod schematic;
 pub mod serve;
 pub mod sign_text;
+mod snbt;
 pub mod textures;
 pub mod tiles;
+mod transform;
 pub mod turntable;
 pub mod volume;
 pub mod watch;

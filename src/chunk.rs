@@ -333,6 +333,16 @@ impl Chunk {
         if let Some(heights) = self.highest_blocks.as_mut() {
             heights[z * 16 + x] = heights[z * 16 + x].max(y);
         }
+        // The views do not look above the sections.
+        let section_y = y.div_euclid(16);
+        if self.sections.is_empty() {
+            self.min_section = section_y;
+        }
+        let index = section_y - self.min_section;
+        let known = self.sections.len() as i32;
+        if (known..known + 2).contains(&index) {
+            self.sections.resize_with(index as usize + 1, || None);
+        }
         self.decorations.insert((x, y, z), (block, name));
     }
 

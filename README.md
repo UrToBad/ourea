@@ -130,7 +130,8 @@ Every picture shows the same island, as ourea draws it.
 - **Four corners, four times of day**: the view comes from any corner of the world, in the morning, at noon,
   at sunset, or at night by the light of torches, lanterns and lava.
 - **The game's look**: textures, block shapes, biome colours, and what the game draws with code: signs
-  and their text, banners, chests, beds, heads, armour stands, paintings and item frames.
+  and their text, banners, chests, beds, heads, decorated pots, shulker boxes, bells, statues, paintings,
+  item frames, block displays, and armour stands with what they wear.
 - **Cross-sections**: `--cut` slices the world at a height, to show caves, mines and redstone.
 - **Fast and light**: on a 16-core processor, a map of 12,500 chunks takes a quarter of a second, and a ray
   traced 2560 × 1440 view about half a second. PNGs lose nothing; `.jpg` is several times lighter.
@@ -319,12 +320,12 @@ docker run --rm -v "/srv/minecraft/world:/world:ro" -v "/srv/client.jar:/game.ja
   ourea /world --jar /game.jar --view iso --radius 300 -o /out/island.png
 ```
 
-Each version is also published as an image, ready to use on a server: `ghcr.io/urtobad/ourea:0.4.0`.
+Each version is also published as an image, ready to use on a server: `ghcr.io/urtobad/ourea:0.5.0`.
 [A workflow](.github/workflows/docker.yml) builds it when a version tag is pushed:
 
 ```sh
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.5.0
+git push origin v0.5.0
 ```
 
 - It runs as user 1000, who must be allowed to read the world and write to the folder of the image or map. Otherwise,
@@ -377,6 +378,8 @@ blocks keep a flat colour.
 - [x] Turntable: a smooth turn round the scene, as a GIF or an animated PNG
 - [x] Cross-sections: cut the world at a height (`--cut`)
 - [x] Signs and their text, banners, chests, beds, heads, armour stands, paintings and item frames
+- [x] Decorated pots, shulker boxes, conduits, bells, copper golem statues, cushions, block displays, and worn armour
+- [x] The decorations kept in schematics
 - [x] Downscaling (`--shrink`) to fit a whole world in one image
 - [x] JPEG images, several times lighter than PNG
 

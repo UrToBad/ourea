@@ -155,7 +155,8 @@ above. Paths are relative to the JSON file, and later buildings cover earlier on
 the middle of the blocks that differ from the world),
 `mirror` (`"x"` swaps west and east, `"z"` north and south, before the turn), `air` (`true`: the schematic's air digs the
 ground), `omit` (places `[x, y, z]` of the schematic to leave out) and `progress` (0 to 1: a building under construction).
-Entities kept in schematics (paintings, item frames, armour stands) are not drawn.
+The decorations kept in schematics (paintings, item frames, armour stands, cushions, block displays) turn with the
+building, and show once it is finished.
 
 ### Many maps of one world
 

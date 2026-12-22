@@ -97,7 +97,7 @@ pub struct Written {
 const MAX_CHUNKS_HELD: i64 = 8192;
 const MAX_SIDE_HELD: i64 = 128;
 /// Changes with the way tiles are drawn.
-const DRAWING_VERSION: u32 = 4;
+const DRAWING_VERSION: u32 = 5;
 
 impl Map<'_> {
     /// Draws what changed since the last run, calling `progress(done, total)` after each part.

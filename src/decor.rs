@@ -1,18 +1,21 @@
 //! Decorations the game draws with code rather than block models: signs and their text, banners
-//! with their patterns, chests, beds, heads, paintings, item frames and armour stands. They are
-//! made into looks of boxes, from the jar's entity textures, and laid over the chunk's blocks.
+//! with their patterns, chests, beds, heads, pots, paintings, item frames, armour stands… They
+//! are made into looks of boxes, from the jar's entity textures, and laid over the chunk's blocks.
 //!
-//! The first ones are blocks, some with a block entity (in the chunk); paintings, item frames
-//! and armour stands are entities (in `entities/` since 1.17, in the chunk before).
+//! The first ones are blocks, some with a block entity (in the chunk); [`DRAWN_ENTITIES`] are
+//! entities (in `entities/` since 1.17, in the chunk before).
 
 use std::collections::HashMap;
 
-use crate::chunk::Chunk;
+use crate::armor_stand::ArmorStand;
+use crate::chunk::{BlockState, Chunk};
 use crate::entity_model::{self, ChestHalf, Hanging, Placement};
 use crate::nbt::Tag;
 use crate::palette::{Block, Kind};
+use crate::schematic::state_of_compound;
 use crate::sign_text::{self, Lettering, Writing};
 use crate::textures::{Direction, FaceTexture, Image, Look, LookId, Maker, Parts, Quad, Shape, TILE, TextureId, Textures, TintSource, turn_quad};
+use crate::transform::Transform;
 
 const DYES: [(&str, u32); 16] = [
     ("white", 0xF9FFFE),
@@ -47,6 +50,15 @@ const PATTERN_CODES: [(&str, &str); 40] = [
     ("cre", "creeper"), ("sku", "skull"), ("flo", "flower"), ("moj", "mojang"),
 ];
 
+/// The entities that show, as [`entity_id`] names them.
+pub const DRAWN_ENTITIES: [&str; 6] = ["armor_stand", "block_display", "cushion", "glow_item_frame", "item_frame", "painting"];
+
+/// Blocks partly or wholly drawn by code, by the end of their names.
+const DRAWN_BLOCKS: [&str; 11] = [
+    "sign", "banner", "chest", "bed", "skull", "head", "decorated_pot", "shulker_box", "conduit", "copper_golem_statue",
+    "bell",
+];
+
 /// Banners are drawn at two thirds of their model's size, as in the game.
 const BANNER_SCALE: f32 = 2.0 / 3.0 / 16.0;
 
@@ -72,8 +84,7 @@ pub fn decorate(chunk: &mut Chunk, root: &Tag, entities: &[Tag], (chunk_x, chunk
             Some(((lx, int("y")?, lz), entity))
         })
         .collect();
-    let drawn_by_code = |name: &str| ["sign", "banner", "chest", "bed", "skull", "head"].iter().any(|end| name.ends_with(end));
-    for cell in chunk.find_blocks(drawn_by_code) {
+    for cell in chunk.find_blocks(|name| DRAWN_BLOCKS.iter().any(|end| name.ends_with(end))) {
         let Some((name, properties)) = chunk.state(cell.0, cell.1, cell.2) else { continue };
         let jar_look = chunk.block(cell.0, cell.1, cell.2).and_then(|(block, _)| block.look);
         let parts = block_parts(name, properties, block_entities.get(&cell).copied(), jar_look, textures);
@@ -81,14 +92,16 @@ pub fn decorate(chunk: &mut Chunk, root: &Tag, entities: &[Tag], (chunk_x, chunk
     }
 
     for entity in entities.iter().chain(level.get("Entities").and_then(Tag::as_list).unwrap_or_default()) {
-        let id = entity.get("id").and_then(Tag::as_str).unwrap_or("").trim_start_matches("minecraft:").to_ascii_lowercase();
-        if id == "armor_stand" {
-            let Some((position, parts)) = armor_stand_parts(entity, textures) else { continue };
+        let id = entity_id(entity);
+        if let Some((position, parts)) = standing_parts(&id, entity, textures) {
             let [x, y, z] = position.map(|c| c.floor() as i32);
-            place_parts(&mut placed, &parts, (x - chunk_x * 16, y, z - chunk_z * 16), "minecraft:armor_stand", true);
+            place_parts(&mut placed, &parts, (x - chunk_x * 16, y, z - chunk_z * 16), &format!("minecraft:{id}"), true);
             continue;
         }
-        let Some([x, y, z]) = hanging_position(entity) else { continue };
+        let hangs_in = hanging_position(entity);
+        // Schematics may only tell where the middle of the entity is.
+        let position = entity_position(entity);
+        let Some([x, y, z]) = hangs_in.or_else(|| position.map(|p| p.map(|c| c.floor() as i32))) else { continue };
         match id.as_str() {
             "painting" => {
                 let variant = entity
@@ -104,9 +117,10 @@ pub fn decorate(chunk: &mut Chunk, root: &Tag, entities: &[Tag], (chunk_x, chunk
                 let right = [normal[2], 0.0, -normal[0]];
                 // The painting's centre, as the game places it from the block it hangs in.
                 let offset = |size: usize| if size.is_multiple_of(2) { 0.5 } else { 0.0 };
-                let centre: [f32; 3] = std::array::from_fn(|k| {
+                let from_block: [f32; 3] = std::array::from_fn(|k| {
                     [x, y, z][k] as f32 + 0.5 - normal[k] * 0.46875 + right[k] * offset(width) + [0.0, offset(height), 0.0][k]
                 });
+                let centre = if hangs_in.is_some() { from_block } else { position.map_or(from_block, |p| p.map(|c| c as f32)) };
                 for column in 0..width {
                     for row in 0..height {
                         let piece: [f32; 3] = std::array::from_fn(|k| {
@@ -134,8 +148,9 @@ pub fn decorate(chunk: &mut Chunk, root: &Tag, entities: &[Tag], (chunk_x, chunk
                     .unwrap_or("")
                     .trim_start_matches("minecraft:")
                     .to_owned();
-                let key = format!("frame {id} {facing} {item}");
-                let look = textures.made_look(&key, |maker| frame_look(maker, &id, facing, &item));
+                let is_invisible = entity.get("Invisible").and_then(Tag::as_i64).unwrap_or(0) != 0;
+                let key = format!("frame {id} {facing} {item} {is_invisible}");
+                let look = textures.made_look(&key, |maker| frame_look(maker, &id, facing, &item, is_invisible));
                 placed.push(((lx, y, lz), look, format!("minecraft:{id}"), true));
             }
             _ => {}
@@ -145,6 +160,8 @@ pub fn decorate(chunk: &mut Chunk, root: &Tag, entities: &[Tag], (chunk_x, chunk
     for (cell, look, name, shares_cell) in placed {
         let Some(mut look) = look else { continue };
         let there = chunk.block(cell.0, cell.1, cell.2).map(|(block, _)| block).filter(Block::is_drawn);
+        // Flowers and tall grass make way for what stands among them.
+        let there = there.filter(|there| there.kind == Kind::Water || there.look.is_none_or(|look| look.shape != Shape::Cross));
         if let Some(there) = there.filter(|_| shares_cell) {
             // Carpets, slabs, other decorations: both show. Nothing shows inside full blocks.
             let Some(base_id) = there.look.filter(|base| base.shape == Shape::Model && there.kind != Kind::Water) else { continue };
@@ -186,7 +203,7 @@ fn place_parts(placed: &mut Vec<Placed>, parts: &Parts, (x, y, z): (i32, i32, i3
 
 const BLOCK_BOTTOM: [f32; 3] = [0.5, 0.0, 0.5];
 
-/// The looks of a sign, banner, chest, bed or head, none when the jar draws it already.
+/// The looks of one of [`DRAWN_BLOCKS`], none when the jar draws it already.
 fn block_parts(name: &str, properties: &[(String, String)], entity: Option<&Tag>, jar_look: Option<LookId>, textures: &Textures) -> Parts {
     let nothing = || Parts::from([]);
     let name = name.trim_start_matches("minecraft:");
@@ -207,10 +224,18 @@ fn block_parts(name: &str, properties: &[(String, String)], entity: Option<&Tag>
             sign_quads(maker, name, stand, is_joined, jar_quads, &writing).map(|quads| spread(maker, quads)).unwrap_or_default()
         });
     }
+    let key = format!("{name} {properties:?}");
+    let made = |key: &str, make: &dyn Fn(&mut Maker) -> Option<Vec<Quad>>| {
+        textures.made_parts(key, |maker| make(maker).map(|quads| spread(maker, quads)).unwrap_or_default())
+    };
+    if name == "bell" {
+        // The jar only has what holds it.
+        let holder = jar_look.map(|id| textures.look(id).quads.clone()).unwrap_or_default();
+        return made(&key, &|maker| Some([holder.clone(), entity_model::bell(maker)?].concat()));
+    }
     if jar_look.is_some() {
         return nothing();
     }
-    let key = format!("{name} {properties:?}");
     if name.ends_with("banner") {
         let base = DYES.iter().position(|(dye, _)| name.trim_end_matches("_banner").trim_end_matches("_wall") == *dye);
         let (Some(stand), Some(base)) = (stand, base) else { return nothing() };
@@ -219,7 +244,24 @@ fn block_parts(name: &str, properties: &[(String, String)], entity: Option<&Tag>
             banner_quads(maker, stand, base, &patterns).map(|quads| spread(maker, quads)).unwrap_or_default()
         });
     }
-    let standing = Placement::facing(facing.unwrap_or([0.0, 0.0, 1.0]), BLOCK_BOTTOM);
+    let front = facing.unwrap_or([0.0, 0.0, 1.0]);
+    if name == "decorated_pot" {
+        let sherds = entity.map(pot_sherds).unwrap_or_default();
+        return made(&format!("{key} {sherds:?}"), &|maker| entity_model::decorated_pot(maker, &sherds, front));
+    }
+    if name == "conduit" {
+        return made(name, &entity_model::conduit);
+    }
+    if let Some(color) = name.strip_suffix("shulker_box") {
+        let color = Some(color.trim_end_matches('_')).filter(|color| !color.is_empty());
+        return made(&key, &|maker| entity_model::shulker_box(maker, color, property("facing").unwrap_or("up")));
+    }
+    if let Some(stage) = name.strip_suffix("copper_golem_statue") {
+        let stage = stage.trim_start_matches("waxed_").trim_end_matches('_');
+        let pose = property("copper_golem_pose").unwrap_or("standing");
+        return made(&key, &|maker| entity_model::copper_golem(maker, stage, pose, front));
+    }
+    let standing = Placement::facing(front, BLOCK_BOTTOM);
     if name.ends_with("chest") {
         let half = match property("type") {
             Some("left") => Some(ChestHalf::Left),
@@ -253,50 +295,93 @@ fn block_parts(name: &str, properties: &[(String, String)], entity: Option<&Tag>
     textures.made_parts(&key, |maker| entity_model::head(maker, creature, &placement).map(|quads| spread(maker, quads)).unwrap_or_default())
 }
 
-/// An armour stand's position and looks.
-fn armor_stand_parts(entity: &Tag, textures: &Textures) -> Option<([f64; 3], Parts)> {
-    let numbers = |key: &str| -> Option<Vec<f64>> { entity.get(key)?.as_list()?.iter().map(as_f64).collect() };
-    let flag = |key: &str| entity.get(key).and_then(Tag::as_i64).unwrap_or(0) != 0;
-    let position: [f64; 3] = numbers("Pos")?.try_into().ok()?;
-    if flag("Invisible") {
-        return Some((position, Parts::from([])));
+/// The name of an entity, spelled as today, without `minecraft:`.
+pub fn entity_id(entity: &Tag) -> String {
+    let id = entity.get("id").and_then(Tag::as_str).unwrap_or("").trim_start_matches("minecraft:").to_ascii_lowercase();
+    match id.as_str() {
+        "armorstand" => "armor_stand".to_owned(),
+        "itemframe" => "item_frame".to_owned(),
+        _ => id,
     }
-    let yaw = numbers("Rotation").and_then(|rotation| rotation.first().copied()).unwrap_or(0.0).rem_euclid(360.0).round();
-    // Rounded to a sixteenth of a pixel, for stands alike to share their looks.
+}
+
+fn numbers(entity: &Tag, key: &str) -> Option<Vec<f64>> {
+    entity.get(key)?.as_list()?.iter().map(Tag::as_f64).collect()
+}
+
+pub fn entity_position(entity: &Tag) -> Option<[f64; 3]> {
+    numbers(entity, "Pos")?.try_into().ok()
+}
+
+/// The position and looks of an armour stand, a cushion or a block display.
+fn standing_parts(id: &str, entity: &Tag, textures: &Textures) -> Option<([f64; 3], Parts)> {
+    if !matches!(id, "armor_stand" | "cushion" | "block_display") {
+        return None;
+    }
+    let position = entity_position(entity)?;
+    let angle = |i: usize| numbers(entity, "Rotation").and_then(|rotation| rotation.get(i).copied()).unwrap_or(0.0);
+    let yaw = angle(0).rem_euclid(360.0).round() as f32;
+    // Rounded to a sixteenth of a pixel, for entities alike to share their looks.
     let origin = position.map(|c| ((c - c.floor()) * 256.0).round() as f32 / 256.0);
-    let (is_small, has_arms, has_base) = (flag("Small"), flag("ShowArms"), !flag("NoBasePlate"));
-    let parts = textures.made_parts(&format!("armor_stand {yaw} {origin:?} {is_small} {has_arms} {has_base}"), |maker| {
-        let (sin, cos) = (yaw as f32).to_radians().sin_cos();
-        let mut placement = Placement::facing([-sin, 0.0, cos], origin);
-        if is_small {
-            placement.unit /= 2.0;
+    let place = Transform::NONE.moved(origin);
+    let parts = match id {
+        "armor_stand" => {
+            let stand = ArmorStand::of_entity(entity, yaw);
+            if !stand.shows() {
+                return Some((position, Parts::from([])));
+            }
+            textures.made_parts(&format!("{origin:?} {stand:?}"), |maker| {
+                stand.quads(maker).map(|quads| spread(maker, place.place_all(&quads))).unwrap_or_default()
+            })
         }
-        entity_model::armor_stand(maker, has_arms, has_base, &placement).map(|quads| spread(maker, quads)).unwrap_or_default()
-    });
+        "cushion" => {
+            let color = match entity.get("color") {
+                Some(Tag::String(color)) => color.as_str(),
+                Some(number) => DYES[number.as_i64().unwrap_or(0).clamp(0, 15) as usize].0,
+                None => "white",
+            };
+            let facing = horizontal_normal((yaw / 90.0).round() as i64);
+            textures.made_parts(&format!("cushion {origin:?} {color} {facing:?}"), |maker| {
+                entity_model::cushion(maker, color, facing).map(|quads| spread(maker, place.place_all(&quads))).unwrap_or_default()
+            })
+        }
+        _ => {
+            let BlockState { name, properties } = state_of_compound(entity.get("block_state")?);
+            let turned = place.turned(1, -yaw).turned(0, angle(1) as f32);
+            let shown = entity.get("transformation").map_or(turned, |transformation| turned.of_display(transformation));
+            textures.made_parts(&format!("display {name} {properties:?} {shown:?}"), |maker| {
+                let quads = entity_model::block(maker, &name, &properties);
+                spread(maker, shown.place_all(&quads))
+            })
+        }
+    };
     Some((position, parts))
 }
 
-fn as_f64(tag: &Tag) -> Option<f64> {
-    match tag {
-        Tag::Double(v) => Some(*v),
-        Tag::Float(v) => Some(*v as f64),
-        _ => tag.as_i64().map(|v| v as f64),
-    }
+/// Of a decorated pot: at the back, left, right and front.
+fn pot_sherds(entity: &Tag) -> [String; 4] {
+    // `shards` in 1.19.4.
+    let list = entity.get("sherds").or_else(|| entity.get("shards")).and_then(Tag::as_list).unwrap_or_default();
+    std::array::from_fn(|side| list.get(side).and_then(Tag::as_str).unwrap_or("").trim_start_matches("minecraft:").to_owned())
 }
 
-/// Shares `quads` between the blocks they reach, at most two away: cut at their heights, and
-/// given whole to each of the blocks side by side, where only their own part is seen.
+/// Shares `quads` between the blocks they reach, at most [`REACH`] away: cut at their heights,
+/// and given whole to each of the blocks side by side, where only their own part is seen.
+/// Leaning faces are not cut either.
 fn spread(maker: &mut Maker, quads: Vec<Quad>) -> Vec<([i32; 3], Look)> {
     let mut parts = Vec::new();
     // Less than this over the edge does not count.
     const EDGE: f32 = 0.04;
-    for y in -2..=2 {
+    let cells: [std::ops::RangeInclusive<i32>; 3] = std::array::from_fn(|k| {
+        let (low, high) = quads.iter().map(|quad| extent(quad, k)).fold((0.0, 0.0), |(low, high): (f32, f32), of| (low.min(of.0), high.max(of.1)));
+        (low.floor() as i32).max(-REACH)..=(high.floor() as i32).min(REACH)
+    });
+    for y in cells[1].clone() {
         let layer = clip_to_block(&quads, y as f32);
-        for x in -2..=2 {
-            for z in -2..=2 {
+        for x in cells[0].clone() {
+            for z in cells[2].clone() {
                 let reaches = |quad: &Quad, k: usize, cell: i32| {
-                    let ends = [0.0, quad.u[k], quad.v[k], quad.u[k] + quad.v[k]].map(|c| quad.corner[k] + c);
-                    let (low, high) = (ends.iter().copied().fold(f32::MAX, f32::min), ends.iter().copied().fold(f32::MIN, f32::max));
+                    let (low, high) = extent(quad, k);
                     let edge = if cell == 0 { 0.0 } else { EDGE };
                     high >= cell as f32 + edge && low <= (cell + 1) as f32 - edge
                 };
@@ -321,6 +406,15 @@ fn spread(maker: &mut Maker, quads: Vec<Quad>) -> Vec<([i32; 3], Look)> {
         }
     }
     parts
+}
+
+/// Block displays may be of any size: what goes further than this is left out.
+const REACH: i32 = 8;
+
+/// The lowest and highest of a face along axis `k`.
+fn extent(quad: &Quad, k: usize) -> (f32, f32) {
+    let ends = [0.0, quad.u[k], quad.v[k], quad.u[k] + quad.v[k]].map(|c| quad.corner[k] + c);
+    (ends.iter().copied().fold(f32::MAX, f32::min), ends.iter().copied().fold(f32::MIN, f32::max))
 }
 
 /// A decoration's cell, its look, its name, and whether it leaves the block already there.
@@ -494,16 +588,23 @@ fn seen_from_above(maker: &mut Maker, quads: &[Quad]) -> TextureId {
     maker.texture(rgba)
 }
 
-/// Keeps the parts of `quads`, vertical or horizontal, between heights `low` and `low + 1`,
-/// moved down into that block.
+/// Keeps the parts of `quads` between heights `low` and `low + 1`, moved down into that block.
+/// Those neither vertical nor horizontal are kept whole.
 fn clip_to_block(quads: &[Quad], low: f32) -> Vec<Quad> {
     quads
         .iter()
         .filter_map(|quad| {
+            let flat = |v: [f32; 3]| v[1].abs() < 1e-4;
+            let vertical = |v: [f32; 3]| v[0].abs().max(v[2].abs()) < 1e-4;
+            if !(flat(quad.u) && (flat(quad.v) || vertical(quad.v))) {
+                let (bottom, top) = extent(quad, 1);
+                let [x, y, z] = quad.corner;
+                return (top > low + 1e-4 && bottom < low + 1.0 - 1e-4).then_some(Quad { corner: [x, y - low, z], ..*quad });
+            }
             let mut quad = sign_text::upright(*quad);
-            if quad.v[1].abs() < 1e-6 {
+            if flat(quad.v) {
                 // A face between two blocks goes with the one it closes.
-                let height = quad.corner[1] - quad.normal[1] * 1e-3;
+                let height = quad.corner[1] - quad.normal[1] * 5e-5;
                 return (height >= low && height < low + 1.0).then(|| {
                     quad.corner[1] -= low;
                     quad
@@ -684,10 +785,10 @@ fn painting_look(
 }
 
 /// An item frame facing `facing` (down, up, north, south, west, east), with `item` in it.
-fn frame_look(maker: &mut Maker, frame: &str, facing: i64, item: &str) -> Option<Look> {
+fn frame_look(maker: &mut Maker, frame: &str, facing: i64, item: &str, is_invisible: bool) -> Option<Look> {
     let properties = [("map".to_owned(), "false".to_owned())];
     let model = maker.jar_look(&format!("minecraft:{frame}"), &properties)?;
-    let mut quads = model.quads.clone();
+    let mut quads = if is_invisible { Vec::new() } else { model.quads.clone() };
     let main = model.faces[0].texture;
     if !item.is_empty() {
         let texture = match maker.image(&format!("item/{item}")) {
@@ -713,4 +814,37 @@ fn frame_look(maker: &mut Maker, frame: &str, facing: i64, item: &str) -> Option
         turn_quad(quad, x, y);
     }
     look_of_quads(maker, quads, main)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaning_faces_are_given_whole_to_the_blocks_they_cross() {
+        let face = |u: [f32; 3], v: [f32; 3]| rectangle([0.0, 0.5, 0.0], u, v, [0.0, 0.0, 1.0], 0, [0.0, 0.0, 1.0, 1.0]);
+        let leaning = face([0.8, 0.6, 0.0], [-0.6, 0.8, 0.0]);
+        for (low, corner) in [(0.0, 0.5), (1.0, -0.5)] {
+            let kept = clip_to_block(&[leaning], low);
+            assert_eq!(kept.len(), 1);
+            assert_eq!((kept[0].corner[1], kept[0].v), (corner, leaning.v));
+        }
+        assert!(clip_to_block(&[leaning], 2.0).is_empty());
+
+        let upright = face([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+        let kept = clip_to_block(&[upright], 1.0);
+        assert_eq!((kept[0].corner[1], kept[0].v[1]), (0.0, 0.5), "upright ones are cut");
+
+        // The top of a helmet: a hair above the edge of a block, where the views look for it.
+        let level = |y: f32| Quad { normal: [0.0, 1.0, 0.0], ..rectangle([0.0, y, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0; 3], 0, [0.0, 0.0, 1.0, 1.0]) };
+        for (y, low) in [(2.001, 2.0), (2.0, 1.0)] {
+            assert_eq!([1.0, 2.0].map(|low| clip_to_block(&[level(y)], low).len()), [(low == 1.0) as usize, (low == 2.0) as usize], "{y}");
+        }
+    }
+
+    #[test]
+    fn entities_are_named_as_today() {
+        let named = |id: &str| entity_id(&Tag::Compound(HashMap::from([("id".to_owned(), Tag::String(id.to_owned()))])));
+        assert_eq!(["ArmorStand", "minecraft:armor_stand", "ItemFrame", "Painting"].map(named), ["armor_stand", "armor_stand", "item_frame", "painting"]);
+    }
 }
